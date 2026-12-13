@@ -13,12 +13,13 @@ data class Settings(
     val gmailUser: String = "",
     val gmailPassword: String = "",
     val mailCount: Int = 6,
+    val musicApp: String = "spotify",
 ) {
     companion object {
         const val DEFAULT_SYSTEM_PROMPT =
-            "You are a warm, direct assistant. Answer in short, clear sentences. " +
-                "The user can ask you to read the newest emails and to play music. " +
-                "When you get a list of emails, use only that list. " +
+            "You are a warm, direct assistant on this phone. Answer in short, clear sentences. " +
+                "The user can ask you to read, mark, delete, send and reply to email, " +
+                "and to play music. When you get a list of emails, use only that list. " +
                 "If you are not sure, say so."
     }
 }
@@ -35,6 +36,7 @@ object ChatStore {
     private const val KEY_GMAIL_USER = "gmail_user"
     private const val KEY_GMAIL_PASSWORD = "gmail_password"
     private const val KEY_MAIL_COUNT = "mail_count"
+    private const val KEY_MUSIC_APP = "music_app"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -75,6 +77,7 @@ object ChatStore {
             gmailUser = store.getString(KEY_GMAIL_USER, "") ?: "",
             gmailPassword = store.getString(KEY_GMAIL_PASSWORD, "") ?: "",
             mailCount = store.getInt(KEY_MAIL_COUNT, defaults.mailCount),
+            musicApp = store.getString(KEY_MUSIC_APP, defaults.musicApp) ?: defaults.musicApp,
         )
     }
 
@@ -87,6 +90,7 @@ object ChatStore {
             .putString(KEY_GMAIL_USER, settings.gmailUser)
             .putString(KEY_GMAIL_PASSWORD, settings.gmailPassword)
             .putInt(KEY_MAIL_COUNT, settings.mailCount)
+            .putString(KEY_MUSIC_APP, settings.musicApp)
             .apply()
     }
 }
