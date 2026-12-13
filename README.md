@@ -1,8 +1,26 @@
 # Offline ChatGPT
 
 A chat app for an Android phone. **Qwen3.5 4B** runs on the phone, inside the
-app. No account, no API key, no internet. The model file is built into the APK,
-so the phone downloads nothing.
+app. The chat needs no internet, no account and no API key. The model file is
+built into the APK, so the phone downloads nothing.
+
+The app is also a small assistant. You type, it answers. It can read the newest
+emails of your Gmail and it can play music from the phone. No voice.
+
+## What you can type
+
+| You type | The app does |
+| --- | --- |
+| `show me my emails` | Reads the newest emails and sums them up |
+| `any unread mail?` | Reads only the emails that are not read yet |
+| `what did Bob write?` | Answers from the email list it just read |
+| `play Shape of You` | Plays that song from the phone |
+| `play some music` | Plays a song from the phone |
+| `pause` / `resume` | Pauses or continues the music |
+| `next song` / `skip` | Goes to the next song |
+| `stop the music` | Stops the music |
+
+Any other text goes to the model, as usual.
 
 ## How it works
 
@@ -12,7 +30,8 @@ Phone          ->  installs the APK     ->  copies the model    ->  chat
 ```
 
 - The app is native Android (Kotlin) with llama.cpp in C++.
-- The phone needs no network. The app has **no internet permission** at all.
+- The **chat** needs no network. The app has the internet permission only for
+  Gmail, and it uses it only when you ask about your emails.
 - One build makes one APK with one model inside.
 
 ## Get the APK
@@ -24,8 +43,6 @@ Phone          ->  installs the APK     ->  copies the model    ->  chat
 5. Copy it to the phone, then open it. Allow "install unknown apps" for the
    browser or file manager when Android asks.
 
-Or use the newest APK from a build that already ran.
-
 ### Sizes
 
 | Model file inside the APK | APK size | RAM while answering |
@@ -35,8 +52,6 @@ Or use the newest APK from a build that already ran.
 | `Qwen3.5-4B-Q4_K_M` | about 2.8 GB | about 3.6 GB |
 
 An APK over 2 GiB cannot be a GitHub release asset. The first two fit.
-`Q4_K_M` builds and runs, but you must download it from the workflow run
-yourself if GitHub refuses the file.
 
 ## Use
 
@@ -45,10 +60,73 @@ yourself if GitHub refuses the file.
 2. Wait for **Ready**. Loading the model takes 5 to 20 seconds.
 3. Type a message and press **↑**. The answer appears token by token.
 4. Press **■** to stop a long answer.
-5. Press **⋮** for a new chat, the system prompt, the temperature, the answer
-   length and a longer memory (4096 tokens).
+5. Press **⋮** for a new chat, the Gmail account, the system prompt, the
+   temperature, the answer length and a longer memory (4096 tokens).
 
-The app has no internet permission, so nothing can leave the phone.
+### Gmail
+
+The app reads Gmail with IMAP. It needs an **app password**, not your normal
+password:
+
+1. Open your Google Account, then **Security**.
+2. Turn on **2-Step Verification** if it is off.
+3. Open **App passwords**. Make one for "Mail" on "Other".
+4. In the app, open **⋮**, then **Gmail account**. Type your full Gmail
+   address and the 16 letters of the app password. Press **Save**.
+5. Also check that IMAP is on: Gmail settings, **Forwarding and POP/IMAP**.
+
+The password is saved on the phone only, in the app storage. The app reads the
+newest 3 to 12 emails (you choose the number) and gives them to the model. It
+does not send, delete or change anything. It does not write to Gmail. It marks
+nothing as read.
+
+### Music
+
+Put songs on the phone storage. The app asks for music access the first time
+you say "play". It plays one song, or a list when you say "play some music".
+The music stops when you close the app.
+
+## Speed
+
+The app was made faster in three ways:
+
+- **Fast cores only.** The app counts the CPU cores that run at the top speed
+  and uses only those (usually 4). Adding the slow cores makes a phone slower,
+  not faster.
+- **New CPU instructions.** The C++ code is compiled for ARMv8.2 with dot
+  product and half precision. The quantized (IQ) model uses these instructions,
+  so each token is cheaper. Every 8 GB phone has them.
+- **Smaller memory.** The chat keeps 2048 tokens of memory by default. A
+  smaller memory is faster to fill.
+
+If you want more speed, use **⋮ → Settings** and set **Longest answer** to
+256. Short answers are done sooner. You can also build the APK with
+`Qwen3.5-4B-UD-IQ2_XXS`; it is 400 MB smaller and faster, but less exact.
+
+## Is the model really Qwen?
+
+Yes. Two checks:
+
+1. **In the file.** The model is a GGUF file. The GGUF header of
+   `Qwen3.5-4B-UD-IQ3_XXS.gguf` says:
+
+   ```
+   general.architecture = qwen35
+   general.name         = Qwen3.5-4B
+   general.quantized_by = Unsloth
+   qwen35.block_count   = 32
+   qwen35.embedding_length = 2560
+   ```
+
+   A file with another model inside cannot say `qwen35` and have these layer
+   sizes.
+2. **On the phone.** The app copies the model out of the APK to
+   `Android/data/com.elormes.offlinechat/files/model.gguf`. The file is
+   1,949,047,968 bytes, and its first four bytes are `GGUF`.
+
+The file comes from
+[unsloth/Qwen3.5-4B-GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF),
+which is the Qwen3.5-4B model from Alibaba Qwen, packed for llama.cpp.
 
 ## Build it yourself
 
@@ -74,13 +152,23 @@ ready for the Play Store.
 app/build.gradle.kts              App settings, native build, model packing
 app/src/main/cpp/CMakeLists.txt   Builds llama.cpp for Android
 app/src/main/cpp/llama_jni.cpp    C++ bridge: load model, chat, stream tokens
-app/src/main/java/.../            Kotlin: screen, engine, model copy, storage
-app/src/main/assets/model.gguf    The model. Not in Git; the build adds it
+app/src/main/java/.../MainActivity.kt   Screen, chat, settings
+app/src/main/java/.../LlamaEngine.kt    Kotlin side of the model
+app/src/main/java/.../Assistant.kt      Reads your text: email or music or chat
+app/src/main/java/.../GmailClient.kt    Reads Gmail with IMAP
+app/src/main/java/.../MusicPlayer.kt    Plays songs from the phone
+app/src/main/assets/model.gguf          The model. Not in Git; the build adds it
 ```
 
 ## Limits
 
 - **Text only.** No pictures. A vision build needs the extra `mmproj` file.
+- **No voice.** You type. There is no microphone and no speech.
+- **Gmail needs internet.** The chat does not. The app needs the internet only
+  while it reads Gmail.
+- **Gmail reads the newest emails only.** 3 to 12 emails, headers and the start
+  of each message. It cannot answer about an old email.
+- **Music comes from the phone.** No radio, no streaming service.
 - **One phone, one user.** No server, no login, no other device.
 - **CPU only.** The app keeps the model on the CPU, because phone GPU drivers
   often give wrong text or crash.
@@ -103,8 +191,17 @@ The copy is broken or the disk is full. Free 5 GB and open the app again.
 The phone is out of memory. Open **⋮**, set **Longest answer** to 256, keep
 memory at 2048 tokens, then restart the app.
 
-**An answer stops after a few words.**
-The same cause: memory. Use a smaller model in the build, or a shorter answer.
+**The app closes at once, right after the install.**
+The phone is older than ARMv8.2. Build it again and remove the two
+`-march=armv8.2-a+dotprod+fp16` lines from `app/build.gradle.kts`.
+
+**"Gmail refused the login."**
+Use an app password. A normal password does not work. 2-Step Verification must
+be on. Spaces in the password are fine; the app removes them.
+
+**"I found no music on this phone."**
+Allow music access in the phone settings for this app, and put audio files on
+the phone storage.
 
 ## Credits
 
