@@ -12,8 +12,8 @@ android {
         applicationId = "com.elormes.offlinechat"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
 
         // Phones that can run a 4B model are 64-bit ARM devices.
         ndk {
