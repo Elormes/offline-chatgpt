@@ -1,146 +1,113 @@
 # Offline ChatGPT
 
-A private chat app for an Android phone. The model runs on the phone.
-No account, no API key, no internet after setup.
+A chat app for an Android phone. **Qwen3.5 4B** runs on the phone, inside the
+app. No account, no API key, no internet. The model file is built into the APK,
+so the phone downloads nothing.
 
-It runs **Qwen3.5 4B** (a small language model from Alibaba) with
-[llama.cpp](https://github.com/ggml-org/llama.cpp). The chat page is a local
-web page. Taps on "Send" go to the model on the same phone.
-
-```
-Phone browser  ->  server.mjs (port 3000)  ->  llama-server (port 8080)  ->  Qwen3.5 4B
-```
-
-## What you need
-
-- An Android phone with **8 GB of RAM** and **6 GB of free storage**.
-- Android 9 or newer.
-- Termux from **F-Droid** or **GitHub**. Do not use the Play Store build: it is old.
-- About 20 to 40 minutes for the first setup. Most of it is the build.
-
-The 4B model uses about 2.8 GB for the file and about 3.5 GB of RAM while it
-answers. That leaves room for Android on an 8 GB phone.
-
-## Install
-
-Open Termux and run:
-
-```sh
-pkg install -y git
-git clone https://github.com/Elormes/offline-chatgpt.git
-cd offline-chatgpt
-chmod +x *.sh
-./install.sh
-```
-
-`install.sh` does three things:
-
-1. Installs `cmake`, `clang`, `nodejs-lts` and the other packages.
-2. Builds `llama.cpp` from source. This takes 10 to 30 minutes on a phone.
-3. Downloads `Qwen3.5-4B-Q4_K_M.gguf` (about 2.7 GB) to `~/models/`.
-
-Keep the screen on during the download. If it stops, run `./install.sh` again:
-the script continues the download and skips the build.
-
-## Start
-
-```sh
-./start.sh
-```
-
-Wait for `Model is ready.` Then open this address in the phone browser:
+## How it works
 
 ```
-http://127.0.0.1:3000
+GitHub Action  ->  downloads the model  ->  puts it in the APK  ->  release
+Phone          ->  installs the APK     ->  copies the model    ->  chat
 ```
 
-The first answer is slow, about 10 to 20 seconds, because the model warms up.
-Later answers start in 1 or 2 seconds.
+- The app is native Android (Kotlin) with llama.cpp in C++.
+- The phone needs no network. The app has **no internet permission** at all.
+- One build makes one APK with one model inside.
 
-To stop, press `Ctrl+C` in Termux. If the model server stays alive, run `./stop.sh`.
+## Get the APK
+
+1. Open **Actions** in this repository.
+2. Pick **Build APK**, then **Run workflow**.
+3. Wait about 20 minutes: it compiles llama.cpp and builds the APK.
+4. Open **Releases** and download the APK of that run.
+5. Copy it to the phone, then open it. Allow "install unknown apps" for the
+   browser or file manager when Android asks.
+
+Or use the newest APK from a build that already ran.
+
+### Sizes
+
+| Model file inside the APK | APK size | RAM while answering |
+| --- | --- | --- |
+| `Qwen3.5-4B-UD-IQ3_XXS` (default) | about 2.0 GB | about 2.8 GB |
+| `Qwen3.5-4B-UD-IQ2_XXS` | about 1.6 GB | about 2.4 GB |
+| `Qwen3.5-4B-Q4_K_M` | about 2.8 GB | about 3.6 GB |
+
+An APK over 2 GiB cannot be a GitHub release asset. The first two fit.
+`Q4_K_M` builds and runs, but you must download it from the workflow run
+yourself if GitHub refuses the file.
 
 ## Use
 
-- Type a message and press **Send** (or the Enter key on the keyboard).
-- Press **■** to stop a long answer. The text that arrived stays.
-- **＋** starts a new chat.
-- **⚙** sets the system prompt, the temperature and the answer length.
+1. Open the app. The first start copies the model out of the APK: about
+   2 GB, so keep 5 GB free on the phone.
+2. Wait for **Ready**. Loading the model takes 5 to 20 seconds.
+3. Type a message and press **↑**. The answer appears token by token.
+4. Press **■** to stop a long answer.
+5. Press **⋮** for a new chat, the system prompt, the temperature, the answer
+   length and a longer memory (4096 tokens).
 
-Chats stay in the browser storage on the phone. Nothing leaves the phone.
-The system prompt is the instruction the model gets before every answer.
-Change it to set the tone, for example: `You are a patient tutor. Use short sentences.`
+The app has no internet permission, so nothing can leave the phone.
 
-## Tune it for your phone
+## Build it yourself
 
-`start.sh` reads these values from the environment:
-
-| Variable | Default | What it does |
-| --- | --- | --- |
-| `CTX` | `4096` | Context window in tokens. Higher uses more RAM. |
-| `THREADS` | `4` | CPU threads. Use the number of fast cores, not all cores. |
-| `GPU_LAYERS` | `0` | Layers on the GPU. `0` means CPU only. |
-| `WEB_PORT` | `3000` | Port of the chat page. |
-| `LLAMA_PORT` | `8080` | Port of the model server. |
-| `MODEL` | `~/models/Qwen3.5-4B-Q4_K_M.gguf` | Model file. |
-
-Example: a smaller context, to save memory:
+You need Java 17, Gradle 8.11.1, the Android SDK with NDK 27 and CMake 3.22,
+and about 10 GB of free disk. Then:
 
 ```sh
-CTX=2048 ./start.sh
+# Put a model in the app. Use any GGUF file that llama.cpp can read.
+curl -L -o app/src/main/assets/model.gguf \
+  https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-UD-IQ3_XXS.gguf
+
+gradle :app:assembleRelease
+# APK: app/build/outputs/apk/release/app-release.apk
 ```
 
-If the phone has 8 GB or less, keep `GPU_LAYERS=0`. Vulkan on many phones
-gives wrong output or crashes. CPU is slower, but it is stable.
+The APK is signed with the debug key. It installs on a phone, but it is not
+ready for the Play Store.
 
-If the phone gets very hot, lower `THREADS` to `3` or `2`. The answer will be
-slower, but the phone will not throttle as hard.
-
-## Files
+## Project layout
 
 ```
-install.sh        Setup: packages, build llama.cpp, download the model
-start.sh          Start llama-server and the chat page
-stop.sh           Stop a llama-server that is still running
-server.mjs        Local web server: static page + chat proxy, no dependencies
-web/index.html    Chat page
-web/app.js        Chat logic: streaming, history, settings
-web/style.css     Styles, dark and light
+.github/workflows/build-apk.yml   Build cloud: model, NDK, APK, release
+app/build.gradle.kts              App settings, native build, model packing
+app/src/main/cpp/CMakeLists.txt   Builds llama.cpp for Android
+app/src/main/cpp/llama_jni.cpp    C++ bridge: load model, chat, stream tokens
+app/src/main/java/.../            Kotlin: screen, engine, model copy, storage
+app/src/main/assets/model.gguf    The model. Not in Git; the build adds it
 ```
 
 ## Limits
 
-- **Text only.** The Q4_K_M file here reads text. Vision needs a second file
-  (`mmproj-Qwen3.5-4B-f16.gguf`, about 670 MB). See the
-  [model page](https://huggingface.co/SoAIHQ/Qwen3.5-4B-GGUF).
-- **One user.** The page binds to `127.0.0.1`, so only this phone can open it.
-  Other devices cannot reach it. There is no login.
-- **No tools.** The model cannot use the internet, the camera or other apps.
+- **Text only.** No pictures. A vision build needs the extra `mmproj` file.
+- **One phone, one user.** No server, no login, no other device.
+- **CPU only.** The app keeps the model on the CPU, because phone GPU drivers
+  often give wrong text or crash.
+- **ARM64 only.** The APK fits arm64 phones, which all 8 GB phones are.
 - **Small model.** A 4B model makes mistakes. Check important answers.
-- **Speed.** Expect 3 to 8 tokens per second on a phone CPU. This depends on
-  the chip and on the phone temperature.
+- **Speed.** Expect 3 to 8 tokens per second. It depends on the chip and on
+  how warm the phone is.
+- The model sits in the APK **and** in app storage after the first start. That
+  uses about 4 GB of storage.
 
 ## Troubleshooting
 
-**`Model server is off` in the header.**
-llama-server is not running. Run `./start.sh` and wait for `Model is ready.`
+**"The APK has no model."**
+The build did not put the model in the APK. Run the workflow again.
 
-**`llama-server stopped` at start.**
-Read the end of `.data/llama.log`. The common cause is a full disk or a broken
-model file. Delete `~/models/Qwen3.5-4B-Q4_K_M.gguf` and run `./install.sh`.
+**"The model file cannot be loaded."**
+The copy is broken or the disk is full. Free 5 GB and open the app again.
 
-**The build fails with an `ld` error.**
-Run `pkg install -y binutils` and `./install.sh` again.
+**The app closes when the answer starts.**
+The phone is out of memory. Open **⋮**, set **Longest answer** to 256, keep
+memory at 2048 tokens, then restart the app.
 
-**The page is slow or the phone closes Termux.**
-Open the Termux notification and choose **Acquire wakelock**. Android then
-keeps the process alive.
-
-**Answers stop in the middle.**
-The phone ran out of memory. Start again with `CTX=2048`.
+**An answer stops after a few words.**
+The same cause: memory. Use a smaller model in the build, or a shorter answer.
 
 ## Credits
 
-- [llama.cpp](https://github.com/ggml-org/llama.cpp) by ggml-org. MIT license.
+- [llama.cpp](https://github.com/ggml-org/llama.cpp), MIT license.
 - [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) by Alibaba Qwen.
-  Check the model page for its license.
-- GGUF file from [unsloth](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF).
+- GGUF files from [unsloth](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF).
