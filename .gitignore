@@ -1,6 +1,8 @@
 .gradle/
+.kotlin/
 build/
 app/build/
+app/.cxx/
 local.properties
 *.iml
 .idea/
@@ -10,6 +12,3 @@ local.properties
 # The model goes into the APK, not into Git.
 app/src/main/assets/*.gguf
 app/src/main/assets/*.part
-
-# Old script file from the first version.
-.data/
