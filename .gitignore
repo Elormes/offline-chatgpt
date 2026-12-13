@@ -1,6 +1,15 @@
-*.log
-*.pid
-models/
-.data/
-node_modules/
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
 .DS_Store
+*.log
+
+# The model goes into the APK, not into Git.
+app/src/main/assets/*.gguf
+app/src/main/assets/*.part
+
+# Old script file from the first version.
+.data/
