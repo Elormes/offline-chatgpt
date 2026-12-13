@@ -10,15 +10,20 @@ data class Settings(
     val temperature: Float = 0.7f,
     val maxTokens: Int = 512,
     val contextSize: Int = 2048,
+    val gmailUser: String = "",
+    val gmailPassword: String = "",
+    val mailCount: Int = 6,
 ) {
     companion object {
         const val DEFAULT_SYSTEM_PROMPT =
             "You are a warm, direct assistant. Answer in short, clear sentences. " +
+                "The user can ask you to read the newest emails and to play music. " +
+                "When you get a list of emails, use only that list. " +
                 "If you are not sure, say so."
     }
 }
 
-/** Saves the chat and the settings on the phone. No network, no cloud. */
+/** Saves the chat and the settings on the phone. */
 object ChatStore {
 
     private const val PREFS = "offlinechat"
@@ -27,6 +32,9 @@ object ChatStore {
     private const val KEY_TEMPERATURE = "temperature"
     private const val KEY_MAX_TOKENS = "max_tokens"
     private const val KEY_CONTEXT = "context_size"
+    private const val KEY_GMAIL_USER = "gmail_user"
+    private const val KEY_GMAIL_PASSWORD = "gmail_password"
+    private const val KEY_MAIL_COUNT = "mail_count"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -64,6 +72,9 @@ object ChatStore {
             temperature = store.getFloat(KEY_TEMPERATURE, defaults.temperature),
             maxTokens = store.getInt(KEY_MAX_TOKENS, defaults.maxTokens),
             contextSize = store.getInt(KEY_CONTEXT, defaults.contextSize),
+            gmailUser = store.getString(KEY_GMAIL_USER, "") ?: "",
+            gmailPassword = store.getString(KEY_GMAIL_PASSWORD, "") ?: "",
+            mailCount = store.getInt(KEY_MAIL_COUNT, defaults.mailCount),
         )
     }
 
@@ -73,6 +84,9 @@ object ChatStore {
             .putFloat(KEY_TEMPERATURE, settings.temperature)
             .putInt(KEY_MAX_TOKENS, settings.maxTokens)
             .putInt(KEY_CONTEXT, settings.contextSize)
+            .putString(KEY_GMAIL_USER, settings.gmailUser)
+            .putString(KEY_GMAIL_PASSWORD, settings.gmailPassword)
+            .putInt(KEY_MAIL_COUNT, settings.mailCount)
             .apply()
     }
 }

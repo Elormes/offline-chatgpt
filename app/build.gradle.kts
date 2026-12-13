@@ -12,8 +12,8 @@ android {
         applicationId = "com.elormes.offlinechat"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         // Phones that can run a 4B model are 64-bit ARM devices.
         ndk {
@@ -30,6 +30,11 @@ android {
                     "-DLLAMA_BUILD_SERVER=OFF",
                     "-DGGML_OPENMP=OFF",
                     "-DGGML_NATIVE=OFF",
+                    // Faster math on the phone: dot product and half precision.
+                    // Every 8 GB phone has these. Remove these two lines if the
+                    // app closes at once on an old phone.
+                    "-DCMAKE_C_FLAGS=-march=armv8.2-a+dotprod+fp16",
+                    "-DCMAKE_CXX_FLAGS=-march=armv8.2-a+dotprod+fp16",
                 )
                 cppFlags += listOf("-O3", "-fexceptions", "-frtti")
             }
