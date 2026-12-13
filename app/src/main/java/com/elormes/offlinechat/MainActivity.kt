@@ -8,10 +8,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -34,6 +32,8 @@ class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var sendButton: ImageButton
     private lateinit var stopButton: ImageButton
+    private lateinit var tileMailState: TextView
+    private lateinit var tileMusicState: TextView
 
     private val engine = LlamaEngine()
     private val worker = Executors.newSingleThreadExecutor()
@@ -61,6 +61,8 @@ class MainActivity : Activity() {
         input = findViewById(R.id.input)
         sendButton = findViewById(R.id.send)
         stopButton = findViewById(R.id.stop)
+        tileMailState = findViewById(R.id.tileMailState)
+        tileMusicState = findViewById(R.id.tileMusicState)
 
         input.setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
         sendButton.setOnClickListener { send() }
@@ -73,12 +75,18 @@ class MainActivity : Activity() {
                 if (chipId == R.id.chip3) {
                     openSettings()
                 } else {
-                    input.setText(chip.text)
-                    input.setSelection(input.text.length)
-                    send()
+                    sendText(chip.text.toString())
                 }
             }
         }
+
+        // The three apps on the home row.
+        findViewById<View>(R.id.tileMail).setOnClickListener {
+            sendText(getString(R.string.example_mail))
+        }
+        findViewById<View>(R.id.tileMusic).setOnClickListener { sendText("Play music") }
+        findViewById<View>(R.id.tileSettings).setOnClickListener { openSettings() }
+        refreshTiles()
 
         for (message in ChatStore.loadMessages(this)) {
             history.add(message)
@@ -92,6 +100,24 @@ class MainActivity : Activity() {
         super.onResume()
         // Settings may have changed the music app or the Gmail account.
         settings = ChatStore.loadSettings(this)
+        refreshTiles()
+    }
+
+    /** Shows who is connected on the mail and music tiles. */
+    private fun refreshTiles() {
+        tileMailState.text =
+            if (settings.gmailUser.isBlank()) getString(R.string.not_connected)
+            else settings.gmailUser
+        val app = MusicLauncher.byKey(settings.musicApp)
+        tileMusicState.text = if (app.key == "this") "Built-in player" else app.label
+    }
+
+    /** Puts a suggestion in the composer and sends it. */
+    private fun sendText(text: String) {
+        if (busy) return
+        input.setText(text)
+        input.setSelection(text.length)
+        send()
     }
 
     override fun onDestroy() {
@@ -467,7 +493,7 @@ class MainActivity : Activity() {
         return text.toString().trim()
     }
 
-    /** Streams an answer into the open bubble. Runs on the worker thread. */
+    /** Streams an answer into the open entry. Runs on the worker thread. */
     private fun streamAnswer(extraContext: String?) {
         val request = ArrayList<Message>()
         if (settings.systemPrompt.isNotBlank()) {
@@ -504,7 +530,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Shows the final text in the last bubble and saves the chat. */
+    /** Shows the final text in the last entry and saves the chat. */
     private fun finish(text: String, context: String? = null) {
         main.post {
             val view = streamingView
@@ -536,41 +562,47 @@ class MainActivity : Activity() {
 
     // ---------- views ----------
 
+    /** One entry on the page: a small label, the text, the time, a thin rule. */
     private fun addBubble(role: String, text: String): TextView {
         welcome.visibility = View.GONE
 
-        val bubble = TextView(this)
-        bubble.text = text
-        bubble.textSize = 15.5f
-        bubble.setTextColor(getColor(R.color.text))
-        bubble.setPadding(dp(14), dp(11), dp(14), dp(11))
-        bubble.setTextIsSelectable(true)
-        bubble.maxWidth = (resources.displayMetrics.widthPixels * 0.84).toInt()
-        bubble.setBackgroundResource(
-            if (role == "user") R.drawable.bubble_user else R.drawable.bubble_model
-        )
+        val column = LinearLayout(this)
+        column.orientation = LinearLayout.VERTICAL
+        column.setPadding(dp(20), dp(14), dp(20), dp(12))
 
-        val stack = LinearLayout(this)
-        stack.orientation = LinearLayout.VERTICAL
-        stack.gravity = if (role == "user") Gravity.END else Gravity.START
-        stack.addView(bubble, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        val label = TextView(this)
+        label.text = if (role == "user") "YOU" else "ASSISTANT"
+        label.textSize = 10f
+        label.letterSpacing = 0.16f
+        label.setTextColor(getColor(if (role == "user") R.color.muted else R.color.accent))
+        column.addView(label)
+
+        val body = TextView(this)
+        body.text = text
+        body.textSize = 16f
+        body.setTextColor(getColor(R.color.text))
+        body.setLineSpacing(dp(3).toFloat(), 1f)
+        body.setTextIsSelectable(true)
+        column.addView(body, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
 
         val time = TextView(this)
         time.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         time.textSize = 10f
         time.setTextColor(getColor(R.color.muted))
-        time.setPadding(dp(6), dp(4), dp(6), 0)
-        stack.addView(time)
+        time.setPadding(0, dp(5), 0, 0)
+        column.addView(time)
 
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.setPadding(dp(12), dp(6), dp(12), dp(6))
-        row.gravity = if (role == "user") Gravity.END else Gravity.START
-        row.addView(stack, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        messagesBox.addView(column)
 
-        messagesBox.addView(row)
+        val rule = View(this)
+        rule.setBackgroundColor(getColor(R.color.line))
+        val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+        params.leftMargin = dp(20)
+        params.rightMargin = dp(20)
+        messagesBox.addView(rule, params)
+
         scrollDown()
-        return bubble
+        return body
     }
 
     private fun setBusy(value: Boolean) {
