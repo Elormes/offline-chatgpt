@@ -10,4 +10,13 @@
     <color name="ok">#3DDC97</color>
     <color name="warn">#F2B849</color>
     <color name="bad">#F0645C</color>
+
+    <color name="card">#161A21</color>
+    <color name="card_line">#262C36</color>
+    <color name="accent_soft">#1B2A44</color>
+    <color name="chip">#1B2028</color>
+    <color name="user_bubble">#2A4C82</color>
+    <color name="user_bubble_end">#22385E</color>
+    <color name="gmail_red">#EA4335</color>
+    <color name="spotify_green">#1DB954</color>
 </resources>
