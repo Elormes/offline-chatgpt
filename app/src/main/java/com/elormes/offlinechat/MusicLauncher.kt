@@ -86,10 +86,15 @@ object MusicLauncher {
         }
     }
 
-    /** The standard Android way to ask any music app to play a search. */
-    private fun systemSearchIntent(query: String): Intent {
+    /**
+     * The standard Android way to ask any music app to play a song. The app
+     * starts the first result at once, the same way a voice search does.
+     */
+    private fun playFromSearch(query: String, title: String, artist: String): Intent {
         val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
         intent.putExtra(SearchManager.QUERY, query)
+        if (title.isNotBlank()) intent.putExtra(MediaStore.EXTRA_MEDIA_TITLE, title)
+        if (artist.isNotBlank()) intent.putExtra(MediaStore.EXTRA_MEDIA_ARTIST, artist)
         return intent
     }
 
@@ -104,25 +109,36 @@ object MusicLauncher {
     }
 
     /**
-     * Opens the music app with a search for [query].
+     * Plays [title] by [artist] in the music app. A blank title plays music
+     * the phone already knows.
      * Returns false when the app is not on the phone.
      */
-    fun play(context: Context, app: MusicApp, query: String): Boolean {
+    fun play(context: Context, app: MusicApp, title: String, artist: String): Boolean {
         if (app.key == "this") return false
+        val query = listOf(title, artist)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { "music" }
+        val packageName = app.packages.firstOrNull { packageInstalled(context, it) }
 
-        // 1. The app's own search link, for example Spotify.
+        // 1. The app plays the song itself, the way a voice search does.
+        if (packageName != null) {
+            val play = playFromSearch(query, title, artist)
+            play.setPackage(packageName)
+            if (start(context, play)) return true
+        }
+
+        // 2. The app's own search link, for example Spotify.
         val search = searchIntent(app, query)
         if (search != null) {
-            val packageName = app.packages.firstOrNull { packageInstalled(context, it) }
             if (packageName != null) search.setPackage(packageName)
             if (start(context, search)) return true
         }
 
-        // 2. The system search, which any music app may answer.
-        if (start(context, systemSearchIntent(query))) return true
+        // 3. The system search, which any music app may answer.
+        if (start(context, playFromSearch(query, title, artist))) return true
 
-        // 3. The app itself. Then press play, in case it kept the last song.
-        val packageName = app.packages.firstOrNull { packageInstalled(context, it) }
+        // 4. The app itself. Then press play, in case it kept the last song.
         val launch = packageName?.let { context.packageManager.getLaunchIntentForPackage(it) }
         if (launch != null && start(context, launch)) {
             Handler(Looper.getMainLooper())
