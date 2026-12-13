@@ -1,22 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0E1014</color>
-    <color name="surface">#16191F</color>
-    <color name="line">#272C35</color>
-    <color name="text">#E8EAF0</color>
-    <color name="muted">#9098A6</color>
-    <color name="accent">#6EA8FE</color>
-    <color name="on_accent">#0B1220</color>
-    <color name="ok">#3DDC97</color>
-    <color name="warn">#F2B849</color>
-    <color name="bad">#F0645C</color>
+    <!-- Paper and ink. Warm cream page, dark ink text, one terracotta accent. -->
+    <color name="bg">#FBF7EF</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="line">#E4DACA</color>
+    <color name="text">#201B15</color>
+    <color name="muted">#877B6A</color>
+    <color name="accent">#B4552D</color>
+    <color name="on_accent">#FFF9F3</color>
+    <color name="ok">#3F7A55</color>
+    <color name="warn">#A8781F</color>
+    <color name="bad">#A93A2C</color>
 
-    <color name="card">#161A21</color>
-    <color name="card_line">#262C36</color>
-    <color name="accent_soft">#1B2A44</color>
-    <color name="chip">#1B2028</color>
-    <color name="user_bubble">#2A4C82</color>
-    <color name="user_bubble_end">#22385E</color>
-    <color name="gmail_red">#EA4335</color>
+    <color name="card">#FFFFFF</color>
+    <color name="card_line">#EBE2D3</color>
+    <color name="accent_soft">#F6E3D6</color>
+    <color name="chip">#F3EBDD</color>
+    <color name="user_bubble">#F1E7D6</color>
+    <color name="user_bubble_end">#EFE4D1</color>
+    <color name="gmail_red">#C0392B</color>
     <color name="spotify_green">#1DB954</color>
+    <color name="paper_edge">#F2EADD</color>
 </resources>
