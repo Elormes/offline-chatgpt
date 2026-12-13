@@ -13,8 +13,11 @@
     <string name="apps_and_model">Apps and model</string>
     <string name="chat_label">CHAT</string>
     <string name="welcome_title">What do you need?</string>
-    <string name="welcome_body">Read and send mail, play music, or just talk. The model runs on this phone, so it works with no internet.</string>
+    <string name="welcome_body">Read and send mail, play a song, or just talk. The model runs on this phone, so it works with no internet.</string>
     <string name="example_mail">Show my newest emails</string>
-    <string name="example_music">Play music on Spotify</string>
+    <string name="example_music">Play a cool song</string>
     <string name="example_connect">Connect my Gmail</string>
+    <string name="now_previous">Previous song</string>
+    <string name="now_pause">Pause or play</string>
+    <string name="now_next">Next song</string>
 </resources>
