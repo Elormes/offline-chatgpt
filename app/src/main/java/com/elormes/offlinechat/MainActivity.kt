@@ -583,7 +583,13 @@ class MainActivity : Activity() {
         body.setTextColor(getColor(R.color.text))
         body.setLineSpacing(dp(3).toFloat(), 1f)
         body.setTextIsSelectable(true)
-        column.addView(body, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        column.addView(
+            body,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
 
         val time = TextView(this)
         time.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
