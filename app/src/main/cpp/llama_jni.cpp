@@ -25,6 +25,9 @@ struct Session {
     const llama_vocab * vocab = nullptr;
     int n_ctx = 0;
     std::atomic<bool> stop{false};
+    // Prompt tokens that are already inside the context. The next turn can
+    // start from the first token that changed instead of reading them again.
+    std::vector<llama_token> cache;
 };
 
 std::string to_std(JNIEnv * env, jstring value) {
@@ -75,6 +78,30 @@ std::vector<llama_token> tokenize(const llama_vocab * vocab, const std::string &
     return tokens;
 }
 
+// Qwen3.5 starts a long hidden reasoning block unless the prompt says no.
+// The model template ends the prompt with "<|im_start|>assistant\n thinking\n".
+// We close that block at once, so the model answers without thinking first.
+// Some Qwen files end with the assistant line only; those get the closed
+// block too. Tested with llama.cpp v1.1.1 on a small Qwen model.
+bool ends_with(const std::string & text, const std::string & tail) {
+    return text.size() >= tail.size() &&
+           text.compare(text.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+std::string without_thinking(std::string prompt) {
+    const std::string open = " thinking\n";
+    const std::string closed = " thinking\n\n</think>\n\n";
+    if (ends_with(prompt, open)) {
+        prompt.resize(prompt.size() - open.size());
+        prompt += closed;
+        return prompt;
+    }
+    if (ends_with(prompt, "<|im_start|>assistant\n")) {
+        prompt += closed;
+    }
+    return prompt;
+}
+
 // Build the prompt with the chat template inside the model file.
 std::string build_prompt(Session * session, jobjectArray roles, jobjectArray texts, JNIEnv * env) {
     const jsize n = env->GetArrayLength(roles);
@@ -105,7 +132,7 @@ std::string build_prompt(Session * session, jobjectArray roles, jobjectArray tex
             std::string out(static_cast<size_t>(len), '\0');
             const int32_t written = llama_chat_apply_template(
                     tmpl, chat.data(), chat.size(), true, out.data(), len);
-            if (written > 0) return out;
+            if (written > 0) return without_thinking(out);
         }
         LOGE("chat template failed, using the fallback format");
     }
@@ -119,7 +146,7 @@ std::string build_prompt(Session * session, jobjectArray roles, jobjectArray tex
         out += message.content;
         out += "<|im_end|>\n";
     }
-    out += "<|im_start|>assistant\n";
+    out += "<|im_start|>assistant\n thinking\n\n</think>\n\n";
     return out;
 }
 
@@ -129,7 +156,8 @@ extern "C" {
 
 JNIEXPORT jlong JNICALL
 Java_com_elormes_offlinechat_LlamaEngine_nativeLoad(
-        JNIEnv * env, jobject, jstring model_path, jint n_ctx, jint n_threads) {
+        JNIEnv * env, jobject, jstring model_path, jint n_ctx, jint n_threads,
+        jint n_threads_batch) {
     static std::atomic<bool> backend_ready{false};
     if (!backend_ready.exchange(true)) {
         llama_backend_init();
@@ -152,7 +180,7 @@ Java_com_elormes_offlinechat_LlamaEngine_nativeLoad(
     llama_context_params ctx_params = llama_context_default_params();
     session->n_ctx = n_ctx > 0 ? n_ctx : 2048;
     ctx_params.n_ctx = static_cast<uint32_t>(session->n_ctx);
-    ctx_params.n_batch = 512;
+    ctx_params.n_batch = 1024;
     ctx_params.n_ubatch = 512;
     ctx_params.no_perf = true;
 
@@ -164,10 +192,11 @@ Java_com_elormes_offlinechat_LlamaEngine_nativeLoad(
         return 0;
     }
 
-    llama_set_n_threads(session->ctx, n_threads, n_threads);
+    const int32_t batch_threads = n_threads_batch > 0 ? n_threads_batch : n_threads;
+    llama_set_n_threads(session->ctx, n_threads, batch_threads);
     session->vocab = llama_model_get_vocab(session->model);
 
-    LOGI("model ready, context %d, threads %d", session->n_ctx, n_threads);
+    LOGI("model ready, context %d, threads %d/%d", session->n_ctx, n_threads, batch_threads);
     return reinterpret_cast<jlong>(session);
 }
 
@@ -215,14 +244,38 @@ Java_com_elormes_offlinechat_LlamaEngine_nativeChat(
     }
 
     // Keep the answer inside the context. Drop the oldest tokens if needed.
+    bool trimmed = false;
     const int32_t budget = session->n_ctx - max_tokens - 8;
     if (budget > 0 && static_cast<int32_t>(tokens.size()) > budget) {
         const size_t drop = tokens.size() - static_cast<size_t>(budget);
         LOGE("prompt is long: dropping %zu tokens", drop);
         tokens.erase(tokens.begin(), tokens.begin() + static_cast<long>(drop));
+        trimmed = true;
     }
 
-    llama_memory_clear(llama_get_memory(session->ctx), true);
+    llama_memory_t memory = llama_get_memory(session->ctx);
+
+    // The chat grows by a few tokens from one turn to the next. Keep the part
+    // that is already inside the context and read only the new end of it.
+    size_t reuse = 0;
+    if (!trimmed && !session->cache.empty() && !tokens.empty()) {
+        const size_t limit = std::min(session->cache.size(), tokens.size());
+        while (reuse < limit && session->cache[reuse] == tokens[reuse]) ++reuse;
+        // The last token must be read again to get its logits.
+        if (reuse >= tokens.size()) reuse = tokens.size() - 1;
+        if (reuse > 0 &&
+            !llama_memory_seq_rm(memory, 0, static_cast<llama_pos>(reuse), -1)) {
+            reuse = 0; // Not possible with this model. Read everything again.
+        }
+    }
+
+    if (reuse == 0) {
+        llama_memory_clear(memory, true);
+        session->cache.clear();
+    } else {
+        session->cache.resize(reuse);
+        LOGI("reusing %d prompt tokens", static_cast<int>(reuse));
+    }
 
     auto chain_params = llama_sampler_chain_default_params();
     chain_params.no_perf = true;
@@ -236,9 +289,12 @@ Java_com_elormes_offlinechat_LlamaEngine_nativeChat(
 
     jint result = 0;
     int32_t n_past = 0;
+    const int32_t start_token = static_cast<int32_t>(reuse);
     const int32_t n_prompt = static_cast<int32_t>(tokens.size());
+    std::vector<llama_token> produced;
+    produced.reserve(static_cast<size_t>(max_tokens));
 
-    for (int32_t i = 0; i < n_prompt; ++i) {
+    for (int32_t i = start_token; i < n_prompt; ++i) {
         const int32_t index = llama_batch_ext_add_token(batch, 0, tokens[static_cast<size_t>(i)]);
         llama_pos pos = i;
         llama_batch_ext_set_pos(batch, index, &pos);
@@ -284,6 +340,8 @@ Java_com_elormes_offlinechat_LlamaEngine_nativeChat(
             }
         }
 
+        produced.push_back(id);
+
         llama_batch_ext_clear(batch);
         const int32_t index = llama_batch_ext_add_token(batch, 0, id);
         llama_pos pos = n_past;
@@ -307,6 +365,10 @@ Java_com_elormes_offlinechat_LlamaEngine_nativeChat(
             env->DeleteLocalRef(chunk);
         }
     }
+
+    // Remember what is now inside the context, for the next turn.
+    session->cache = tokens;
+    session->cache.insert(session->cache.end(), produced.begin(), produced.end());
 
     llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
