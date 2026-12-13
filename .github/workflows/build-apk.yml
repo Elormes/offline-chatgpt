@@ -1,0 +1,114 @@
+name: Build APK
+
+# The model is downloaded here, put inside the APK, and the APK is published.
+# The phone never downloads the model.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model file to put inside the APK"
+        type: choice
+        default: Qwen3.5-4B-UD-IQ3_XXS.gguf
+        options:
+          - Qwen3.5-4B-UD-IQ3_XXS.gguf
+          - Qwen3.5-4B-UD-IQ2_XXS.gguf
+          - Qwen3.5-4B-Q3_K_S.gguf
+          - Qwen3.5-4B-Q4_K_M.gguf
+      publish:
+        description: "Publish a GitHub release with the APK"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MODEL_FILE: ${{ inputs.model || 'Qwen3.5-4B-UD-IQ3_XXS.gguf' }}
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install the NDK and build tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+
+      - name: Show free disk space
+        run: df -h /
+
+      - name: Download the model into the app
+        run: |
+          mkdir -p app/src/main/assets
+          echo "Model: $MODEL_FILE"
+          curl -L --fail --retry 3 --retry-delay 5 \
+            -o app/src/main/assets/model.gguf \
+            "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/${MODEL_FILE}"
+          test -s app/src/main/assets/model.gguf
+          ls -lh app/src/main/assets/model.gguf
+
+      - name: Build the APK
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Name the APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "offline-chatgpt-${MODEL_FILE%.gguf}.apk"
+          ls -lh ./*.apk
+          du -h "offline-chatgpt-${MODEL_FILE%.gguf}.apk"
+
+      - name: Write a build summary
+        run: |
+          {
+            echo "### Offline ChatGPT APK"
+            echo ""
+            echo "- Model inside: \`$MODEL_FILE\`"
+            echo "- APK: \`offline-chatgpt-${MODEL_FILE%.gguf}.apk\`"
+            echo "- Size: $(du -h "offline-chatgpt-${MODEL_FILE%.gguf}.apk" | cut -f1)"
+            echo ""
+            echo "Download the APK from the release of this run."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Release assets allow 2 GiB per file. Artifact storage on the free plan
+      # is 500 MB, so the APK goes to a release, not to an artifact.
+      - name: Publish the release
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Offline ChatGPT APK ${{ github.run_number }}
+          body: |
+            Offline ChatGPT with `${{ env.MODEL_FILE }}` inside the APK.
+            No internet needed. Install this APK on the phone.
+          files: "offline-chatgpt-*.apk"
