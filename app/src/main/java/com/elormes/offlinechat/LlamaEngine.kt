@@ -18,10 +18,13 @@ class LlamaEngine {
 
     val isLoaded: Boolean get() = handle != 0L
 
-    /** Loads a GGUF file. Returns false when the file cannot be used. */
-    fun load(modelPath: String, contextSize: Int, threads: Int): Boolean {
+    /**
+     * Loads a GGUF file. Returns false when the file cannot be used.
+     * [threads] makes the answer, [batchThreads] reads the question.
+     */
+    fun load(modelPath: String, contextSize: Int, threads: Int, batchThreads: Int): Boolean {
         if (handle != 0L) return true
-        handle = nativeLoad(modelPath, contextSize, threads)
+        handle = nativeLoad(modelPath, contextSize, threads, batchThreads)
         return handle != 0L
     }
 
@@ -55,7 +58,12 @@ class LlamaEngine {
         return nativeChat(handle, roles, texts, maxTokens, temperature, topP, sink)
     }
 
-    private external fun nativeLoad(path: String, nCtx: Int, threads: Int): Long
+    private external fun nativeLoad(
+        path: String,
+        nCtx: Int,
+        threads: Int,
+        batchThreads: Int,
+    ): Long
 
     private external fun nativeFree(handle: Long)
 
