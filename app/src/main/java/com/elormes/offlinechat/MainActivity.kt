@@ -136,13 +136,16 @@ class MainActivity : Activity() {
 
                 main.post { setStatus("Loading the model...", R.color.muted) }
                 val threads = bestThreads()
-                val loaded = engine.load(file.absolutePath, settings.contextSize, threads)
+                // Reading the question uses every core. The answer uses the
+                // fast cores only, because the slow cores make it slower.
+                val batchThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
+                val loaded = engine.load(file.absolutePath, settings.contextSize, threads, batchThreads)
 
                 main.post {
                     modelReady = loaded
                     if (loaded) {
                         setStatus(
-                            "Ready \u00b7 ${settings.contextSize} tokens \u00b7 $threads threads",
+                            "Ready \u00b7 ${settings.contextSize} tokens \u00b7 $threads/$batchThreads threads",
                             R.color.ok,
                         )
                     } else {
@@ -235,15 +238,11 @@ class MainActivity : Activity() {
             worker.execute { playLocal(query) }
             return
         }
-        if (!MusicLauncher.isInstalled(this, app)) {
-            finish("${app.label} is not on this phone. Open Settings and choose another music app.")
-            return
-        }
         val search = if (query.isBlank() || Assistant.isAnyMusic(query)) "music" else query
         val opened = MusicLauncher.play(this, app, search)
         finish(
-            if (opened) "Opening ${app.label} for \"$search\". Sound comes from ${app.label}."
-            else "I could not open ${app.label}."
+            if (opened) "Opened ${app.label} for \"$search\". Sound comes from ${app.label}."
+            else "${app.label} did not open. Is it installed on this phone? Check the music app in Settings."
         )
     }
 
