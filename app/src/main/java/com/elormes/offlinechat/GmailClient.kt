@@ -16,15 +16,18 @@ import javax.net.ssl.SSLSocketFactory
 
 /** One email as the assistant sees it. */
 data class Mail(
+    val uid: Int,
     val from: String,
     val subject: String,
     val date: String,
     val unread: Boolean,
     val preview: String,
+    val messageId: String,
 )
 
 /**
- * Reads the newest emails with IMAP over TLS.
+ * Reads and changes the newest emails with IMAP over TLS, and sends mail with
+ * SMTP.
  *
  * Gmail needs an app password: Google Account -> Security -> 2-Step
  * Verification -> App passwords. A normal password does not work.
@@ -39,16 +42,10 @@ class GmailClient(
     private val timeoutMillis: Int = 30000,
 ) {
 
-    fun fetchRecent(limit: Int = 6, unreadOnly: Boolean = false): List<Mail> {
-        if (user.isBlank() || password.isBlank()) {
-            throw IOException("Add your Gmail address and app password in the menu first.")
-        }
-        val session = Session(host, port, timeoutMillis)
-        try {
-            session.open()
-            session.command("LOGIN " + quote(user) + " " + quote(password))
-            session.command("SELECT \"INBOX\"")
+    // ---------- read ----------
 
+    fun fetchRecent(limit: Int = 6, unreadOnly: Boolean = false): List<Mail> =
+        withSession { session ->
             val search = session.command(if (unreadOnly) "UID SEARCH UNSEEN" else "UID SEARCH ALL")
             val uids = ArrayList<Int>()
             for (line in search) {
@@ -58,7 +55,7 @@ class GmailClient(
                     }
                 }
             }
-            if (uids.isEmpty()) return emptyList()
+            if (uids.isEmpty()) return@withSession emptyList()
 
             // Highest UID = newest email.
             val newest = uids.sortedDescending().take(limit.coerceIn(1, 20))
@@ -67,15 +64,13 @@ class GmailClient(
                 val mail = fetchOne(session, uid) ?: continue
                 mails.add(mail)
             }
-            return mails
-        } finally {
-            session.close()
+            mails
         }
-    }
 
     private fun fetchOne(session: Session, uid: Int): Mail? {
         val reply = session.command(
-            "UID FETCH $uid (FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)] BODY.PEEK[TEXT]<0.1500>)"
+            "UID FETCH $uid (FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)]" +
+                " BODY.PEEK[TEXT]<0.1500>)"
         )
         val line = reply.firstOrNull { it.contains("FETCH", ignoreCase = true) } ?: return null
         val parts = line.split(LITERAL)
@@ -88,12 +83,68 @@ class GmailClient(
         if (from.isBlank() && subject.isBlank()) return null
 
         return Mail(
+            uid = uid,
             from = from.ifBlank { "(no sender)" }.take(120),
             subject = subject.ifBlank { "(no subject)" }.take(160),
             date = cleanDate(headerValue(headers, "Date")),
             unread = !flags.contains("\\Seen"),
             preview = previewOf(body),
+            messageId = headerValue(headers, "Message-ID").trim().trim('<', '>'),
         )
+    }
+
+    // ---------- change ----------
+
+    /** Marks one email as read. */
+    fun markRead(uid: Int) {
+        withSession { session -> session.command("UID STORE $uid +FLAGS (\\Seen)") }
+    }
+
+    /** Marks one email as not read yet. */
+    fun markUnread(uid: Int) {
+        withSession { session -> session.command("UID STORE $uid -FLAGS (\\Seen)") }
+    }
+
+    /**
+     * Moves one email to the Gmail trash. There are three steps: copy it to
+     * the trash folder, mark the copy in the inbox as deleted, then remove it
+     * from the inbox.
+     */
+    fun trash(uid: Int) {
+        withSession { session ->
+            try {
+                session.command("UID COPY $uid ${quote(TRASH_FOLDER)}")
+            } catch (error: IOException) {
+                // Gmail puts a deleted message in its trash by itself, so a
+                // missing trash folder must not stop the delete.
+            }
+            session.command("UID STORE $uid +FLAGS (\\Deleted)")
+            session.command("UID EXPUNGE $uid")
+        }
+    }
+
+    /** Sends one plain text email. The reply goes into the same Gmail thread. */
+    fun send(to: String, subject: String, body: String, inReplyTo: String? = null) {
+        SmtpClient(user, password, timeoutMillis = timeoutMillis)
+            .send(listOf(to), subject, body, inReplyTo)
+    }
+
+    // ---------- connection ----------
+
+    /** Opens the inbox, runs [block], and always closes the connection. */
+    private fun <T> withSession(block: (Session) -> T): T {
+        if (user.isBlank() || password.isBlank()) {
+            throw IOException("Add your Gmail address and app password in the menu first.")
+        }
+        val session = Session(host, port, timeoutMillis)
+        try {
+            session.open()
+            session.command("LOGIN " + quote(user) + " " + quote(password))
+            session.command("SELECT ${quote(INBOX)}")
+            return block(session)
+        } finally {
+            session.close()
+        }
     }
 
     // ---------- header helpers ----------
@@ -126,18 +177,19 @@ class GmailClient(
 
     private fun previewOf(body: String): String {
         if (body.isBlank()) return ""
+
+        // A multipart body starts with part headers and boundary lines.
         var text = body
+            .replace(
+                Regex(
+                    "(?im)^(content-type|content-transfer-encoding|content-disposition|mime-version|content-id):.*$"
+                ),
+                " "
+            )
+            .replace(Regex("(?m)^--[A-Za-z0-9=_+./-]{4,}.*$"), " ")
 
         // A text part can be base64. Decode it before cleanup.
-        val packed = text.filterNot { it.isWhitespace() }
-        if (packed.length > 80 && packed.matches(Regex("^[A-Za-z0-9+/=]+$"))) {
-            text = try {
-                String(Base64.getDecoder().decode(packed), StandardCharsets.UTF_8)
-            } catch (error: Exception) {
-                text
-            }
-        }
-
+        text = decodeBase64Part(text) ?: text
         text = decodeQuotedPrintable(text)
         text = text.replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), " ")
         text = text.replace(Regex("(?s)<[^>]+>"), " ")
@@ -145,6 +197,27 @@ class GmailClient(
             .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
         text = text.replace(Regex("\\s+"), " ").trim()
         return if (text.length > 320) text.take(320).trimEnd() + "..." else text
+    }
+
+    /**
+     * Decodes the text when it is clearly one base64 block. Returns null when
+     * it is normal text, so a strange word is never turned into rubbish.
+     */
+    private fun decodeBase64Part(text: String): String? {
+        val packed = text.filterNot { it.isWhitespace() }
+        if (packed.length < 40 || packed.length % 4 != 0) return null
+        if (!packed.matches(Regex("^[A-Za-z0-9+/]+={0,2}$"))) return null
+        val decoded = try {
+            String(Base64.getDecoder().decode(packed), StandardCharsets.UTF_8)
+        } catch (error: Exception) {
+            return null
+        }
+        if (decoded.isEmpty()) return null
+        val readable = decoded.count {
+            it.isLetterOrDigit() || it.isWhitespace() || it in ".,!?:;'\"()[]{}<>=+*/\\-_@#€$%&"
+        }
+        if (readable * 10 < decoded.length * 9) return null
+        return decoded
     }
 
     private fun decodeQuotedPrintable(text: String): String {
@@ -228,6 +301,8 @@ class GmailClient(
 
     companion object {
         private const val LITERAL = '\u0001'
+        private const val INBOX = "INBOX"
+        private const val TRASH_FOLDER = "[Gmail]/Trash"
 
         private fun quote(value: String): String =
             "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -308,6 +383,8 @@ class GmailClient(
                     "Gmail refused the login. Use an app password, not your normal password."
                 upper.contains("UNAVAILABLE") || upper.contains("TRY AGAIN") ->
                     "Gmail is busy. Try again in a moment."
+                upper.contains("NONEXISTENT") ->
+                    "Gmail did not find that email. Read the list again."
                 first == "LOGIN" -> "Gmail refused the login: $text"
                 else -> "Gmail answered: $text"
             }
