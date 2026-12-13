@@ -6,8 +6,12 @@ name: Build APK
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**.md"
+    paths:
+      - "app/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/build-apk.yml"
   workflow_dispatch:
     inputs:
       model:
@@ -53,14 +57,17 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      # v4 is needed: v3 tries to install the old "tools" package, which
+      # Google removed from the SDK repository.
       - name: Set up the Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools"
 
       - name: Install the NDK and build tools
         run: |
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager --install \
-            "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0" \
             "ndk;27.2.12479018" \
@@ -93,8 +100,8 @@ jobs:
           {
             echo "### Offline ChatGPT APK"
             echo ""
-            echo "- Model inside: \`$MODEL_FILE\`"
-            echo "- APK: \`offline-chatgpt-${MODEL_FILE%.gguf}.apk\`"
+            echo "- Model inside: `$MODEL_FILE`"
+            echo "- APK: `offline-chatgpt-${MODEL_FILE%.gguf}.apk`"
             echo "- Size: $(du -h "offline-chatgpt-${MODEL_FILE%.gguf}.apk" | cut -f1)"
             echo ""
             echo "Download the APK from the release of this run."
