@@ -45,6 +45,8 @@ class MainActivity : Activity() {
 
     private var modelReady = false
     private var busy = false
+    private var nowPause: ImageButton? = null
+    private var nowIsPlaying = true
     private var streamingView: TextView? = null
     private var repaintQueued = false
     private val answerText = StringBuilder()
@@ -258,29 +260,94 @@ class MainActivity : Activity() {
 
     // ---------- music ----------
 
+    /**
+     * Plays a named song, or a song of the named mood. A name the app does
+     * not know goes to the music app as a search.
+     */
     private fun startPlay(query: String) {
         val app = MusicLauncher.byKey(settings.musicApp)
         if (app.key == "this") {
             worker.execute { playLocal(query) }
             return
         }
-        val search = if (query.isBlank() || Assistant.isAnyMusic(query)) "music" else query
-        val opened = MusicLauncher.play(this, app, search)
+
+        val pick = SongPicker.pick(query)
+        val title = if (pick.song != null) pick.title
+        else query.trim().replaceFirstChar { it.uppercase() }.ifBlank { "music" }
+        val artist = pick.artist
+
+        if (!MusicLauncher.play(this, app, title, artist)) {
+            finish(
+                "${app.label} did not open. Is it on this phone? " +
+                    "You can pick another music app in Settings."
+            )
+            return
+        }
+
         finish(
-            if (opened) "Opened ${app.label} for \"$search\". Sound comes from ${app.label}."
-            else "${app.label} did not open. Is it installed on this phone? Check the music app in Settings."
+            when {
+                pick.song != null && pick.mood != null ->
+                    "Here is a ${pick.mood} song: $title by $artist."
+                pick.song != null -> "Playing $title by $artist on ${app.label}."
+                else -> "I searched ${app.label} for \"$title\". Pick the song there."
+            }
         )
+        showNowPlaying(title, artist, app.label)
+    }
+
+    /** The song card in the chat, with media buttons that work on any app. */
+    private fun showNowPlaying(title: String, artist: String, appLabel: String) {
+        val card = layoutInflater.inflate(R.layout.item_now_playing, messagesBox, false)
+        card.findViewById<TextView>(R.id.npTitle).text = title
+        val artistView = card.findViewById<TextView>(R.id.npArtist)
+        if (artist.isBlank()) {
+            artistView.visibility = View.GONE
+        } else {
+            artistView.text = artist
+        }
+        card.findViewById<TextView>(R.id.npApp).text = appLabel
+
+        val pause = card.findViewById<ImageButton>(R.id.npPause)
+        pause.tag = true
+        pause.setOnClickListener {
+            val playing = pause.tag as? Boolean ?: true
+            musicControl(if (playing) KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY)
+        }
+        card.findViewById<ImageButton>(R.id.npPrev).setOnClickListener {
+            musicControl(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        }
+        card.findViewById<ImageButton>(R.id.npNext).setOnClickListener {
+            musicControl(KeyEvent.KEYCODE_MEDIA_NEXT)
+        }
+
+        messagesBox.addView(card)
+        nowPause = pause
+        nowIsPlaying = true
+        scrollDown()
+    }
+
+    /** Sets the play/pause icon on the newest song card. */
+    private fun setNowPlaying(playing: Boolean) {
+        nowIsPlaying = playing
+        nowPause?.tag = playing
+        nowPause?.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+    }
+
+    /** Sends one media button, to this app's player or to the music app. */
+    private fun musicControl(keyCode: Int) {
+        if (settings.musicApp == "this") {
+            worker.execute { localKey(keyCode) }
+            return
+        }
+        MusicLauncher.sendKey(this, keyCode)
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) setNowPlaying(false)
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) setNowPlaying(true)
     }
 
     private fun mediaKey(keyCode: Int, text: String) {
         if (settings.musicApp == "this") {
             worker.execute {
-                when (keyCode) {
-                    KeyEvent.KEYCODE_MEDIA_PAUSE -> MusicPlayer.pause()
-                    KeyEvent.KEYCODE_MEDIA_PLAY -> MusicPlayer.resume()
-                    KeyEvent.KEYCODE_MEDIA_NEXT -> MusicPlayer.next(this)
-                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> MusicPlayer.previous(this)
-                }
+                localKey(keyCode)
                 val name = MusicPlayer.current?.label
                 finish(if (name.isNullOrBlank()) text else "$text ${name}.")
             }
@@ -288,6 +355,20 @@ class MainActivity : Activity() {
         }
         MusicLauncher.sendKey(this, keyCode)
         finish(text)
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) setNowPlaying(false)
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) setNowPlaying(true)
+    }
+
+    /** One media button on the built-in player. Runs on the worker thread. */
+    private fun localKey(keyCode: Int) {
+        when (keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> MusicPlayer.pause()
+            KeyEvent.KEYCODE_MEDIA_PLAY -> MusicPlayer.resume()
+            KeyEvent.KEYCODE_MEDIA_NEXT -> MusicPlayer.next(this)
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> MusicPlayer.previous(this)
+        }
+        val playing = keyCode != KeyEvent.KEYCODE_MEDIA_PAUSE
+        main.post { setNowPlaying(playing) }
     }
 
     /** The built-in player, used when the user picks "This app". */
@@ -307,7 +388,11 @@ class MainActivity : Activity() {
             finish("The phone cannot play that file.")
             return
         }
-        finish("Playing ${MusicPlayer.current?.label}.")
+        val track = MusicPlayer.current
+        finish("Playing ${track?.label}.")
+        if (track != null) {
+            main.post { showNowPlaying(track.title, track.artist, "On this phone") }
+        }
     }
 
     // ---------- mail ----------
