@@ -1,0 +1,372 @@
+package com.pocket.assistant.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pocket.assistant.AssistantViewModel
+import com.pocket.assistant.Pending
+import com.pocket.assistant.core.CommandSpecs
+import com.pocket.assistant.core.Llm
+import com.pocket.assistant.core.ModelState
+import com.pocket.assistant.core.NoteFile
+
+@Composable
+fun AssistantApp(
+    vm: AssistantViewModel,
+    onStartSpeech: ((String) -> Unit) -> Unit
+) {
+    var tab by remember { mutableIntStateOf(0) }
+    val pending by vm.pending.collectAsStateWithLifecycle()
+    val modelState by vm.modelState.collectAsStateWithLifecycle()
+
+    MaterialTheme {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+                Text(
+                    text = "Pocket Assistant",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 8.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TabButton("Assistant", tab == 0) { tab = 0 }
+                    TabButton("Notes", tab == 1) { tab = 1 }
+                    TabButton("Commands", tab == 2) { tab = 2 }
+                    TabButton("Model", tab == 3) { tab = 3 }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                when (tab) {
+                    0 -> AssistantTab(vm, modelState, onStartSpeech)
+                    1 -> NotesTab(vm)
+                    2 -> CommandsTab()
+                    else -> ModelTab(vm, modelState)
+                }
+            }
+        }
+        pending?.let { item ->
+            ConfirmDialog(item = item, onConfirm = vm::confirm, onCancel = vm::cancel)
+        }
+    }
+}
+
+@Composable
+private fun TabButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    val padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    if (selected) {
+        Button(onClick = onClick, contentPadding = padding) { Text(label) }
+    } else {
+        OutlinedButton(onClick = onClick, contentPadding = padding) { Text(label) }
+    }
+}
+
+@Composable
+private fun AssistantTab(
+    vm: AssistantViewModel,
+    modelState: ModelState,
+    onStartSpeech: ((String) -> Unit) -> Unit
+) {
+    var input by remember { mutableStateOf("") }
+    val answer by vm.answer.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val log by vm.log.collectAsStateWithLifecycle()
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        StatusLine(modelState)
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Type a command or a question") },
+                maxLines = 3
+            )
+            Button(
+                onClick = {
+                    vm.submit(input)
+                    input = ""
+                },
+                enabled = input.isNotBlank()
+            ) { Text("Go") }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Button(
+            onClick = { onStartSpeech { spoken -> vm.submit(spoken) } },
+            modifier = Modifier.fillMaxWidth().height(56.dp)
+        ) {
+            Text("Speak", style = MaterialTheme.typography.titleMedium)
+        }
+        if (busy) {
+            Spacer(modifier = Modifier.height(8.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        if (answer.isNotBlank() || busy) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = if (answer.isBlank()) "Thinking..." else answer,
+                    modifier = Modifier.padding(12.dp),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Text("Recent", style = MaterialTheme.typography.labelLarge)
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(log) { line ->
+                Text(
+                    text = line,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusLine(state: ModelState) {
+    val text = when (state) {
+        ModelState.Idle -> "No model loaded. Open the Model tab."
+        is ModelState.Downloading -> "Downloading ${state.doneMb} of ${state.totalMb} MB"
+        ModelState.Loading -> "Loading the model. This can take 10 seconds."
+        is ModelState.Ready -> "Model ready on ${state.backend}."
+        is ModelState.Error -> state.message
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (state is ModelState.Error) MaterialTheme.colorScheme.error
+        else MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    if (state is ModelState.Downloading) {
+        Spacer(modifier = Modifier.height(6.dp))
+        LinearProgressIndicator(
+            progress = { state.progress },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun NotesTab(vm: AssistantViewModel) {
+    val notes by vm.noteList.collectAsStateWithLifecycle()
+    var draft by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) vm.importNote(uri)
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        Text(
+            text = if (notes.size == 1) "1 note on this phone" else "${notes.size} notes on this phone",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("New note") },
+                maxLines = 4
+            )
+            Button(
+                onClick = {
+                    vm.addNote(draft)
+                    draft = ""
+                },
+                enabled = draft.isNotBlank()
+            ) { Text("Save") }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { picker.launch(arrayOf("text/plain")) },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Import a .txt file") }
+        Spacer(modifier = Modifier.height(12.dp))
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(notes, key = { it.name }) { note ->
+                NoteRow(note) { vm.deleteNote(note.name) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteRow(note: NoteFile, onDelete: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = note.name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                TextButton(onClick = onDelete) { Text("Delete") }
+            }
+            Text(
+                text = note.text.take(200),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModelTab(vm: AssistantViewModel, modelState: ModelState) {
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        item {
+            Text(
+                text = "The model runs on this phone. Your text does not leave it.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Use Wi-Fi for the download. Load only one model at a time.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+        items(Llm.OPTIONS) { option ->
+            ModelCard(option, modelState, vm)
+        }
+        if (modelState is ModelState.Error) {
+            item {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = modelState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelCard(option: Llm.Option, state: ModelState, vm: AssistantViewModel) {
+    val downloaded = vm.isDownloaded(option)
+    val ready = state is ModelState.Ready && state.modelId == option.id
+    val downloading = state is ModelState.Downloading
+
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(option.label, style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            when {
+                ready -> Text("Loaded on ${(state as ModelState.Ready).backend}.")
+                downloading -> {
+                    Text("Downloading...")
+                    LinearProgressIndicator(
+                        progress = { (state as ModelState.Downloading).progress },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    )
+                }
+                else -> Text(if (downloaded) "Downloaded." else "Not downloaded.")
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!downloaded && !downloading) {
+                    Button(onClick = { vm.downloadModel(option) }) { Text("Download") }
+                }
+                if (downloaded && !ready) {
+                    Button(onClick = { vm.loadModel(option) }) { Text("Load") }
+                }
+                if (downloaded && !downloading) {
+                    OutlinedButton(onClick = { vm.deleteModel(option) }) { Text("Delete") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommandsTab() {
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        item {
+            Text(
+                text = "${CommandSpecs.all.size} commands",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                text = "Gemma reads this same list. To add a command later, add one entry in CommandSpecs.kt.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+        items(CommandSpecs.all) { spec ->
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(spec.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(spec.detail, style = MaterialTheme.typography.bodySmall)
+                    spec.examples.firstOrNull()?.let {
+                        Text("Say: \"$it\"", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmDialog(item: Pending, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Do it?") },
+        text = { Text(item.description) },
+        confirmButton = {
+            Button(onClick = onConfirm) { Text("Do it") }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) { Text("Cancel") }
+        }
+    )
+}
