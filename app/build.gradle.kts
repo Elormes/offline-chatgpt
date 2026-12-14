@@ -1,65 +1,40 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
-    namespace = "com.elormes.offlinechat"
-    compileSdk = 35
-    ndkVersion = "27.2.12479018"
+    namespace = "com.pocket.assistant"
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.elormes.offlinechat"
-        minSdk = 26
-        targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
-
-        // Phones that can run a 4B model are 64-bit ARM devices.
+        applicationId = "com.pocket.assistant"
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 2
+        versionName = "2.0"
+        // The phone is arm64. One ABI keeps the APK and the build small.
+        // Build with -PallAbis to add x86_64 for an emulator test.
         ndk {
-            abiFilters += "arm64-v8a"
-        }
-
-        externalNativeBuild {
-            cmake {
-                arguments += listOf(
-                    "-DANDROID_STL=c++_shared",
-                    "-DLLAMA_CURL=OFF",
-                    "-DLLAMA_BUILD_TESTS=OFF",
-                    "-DLLAMA_BUILD_EXAMPLES=OFF",
-                    "-DLLAMA_BUILD_SERVER=OFF",
-                    "-DGGML_OPENMP=OFF",
-                    "-DGGML_NATIVE=OFF",
-                    // Faster math on the phone: dot product and half precision.
-                    // Every 8 GB phone has these. Remove these two lines if the
-                    // app closes at once on an old phone.
-                    "-DCMAKE_C_FLAGS=-march=armv8.2-a+dotprod+fp16",
-                    "-DCMAKE_CXX_FLAGS=-march=armv8.2-a+dotprod+fp16",
-                )
-                cppFlags += listOf("-O3", "-fexceptions", "-frtti")
+            abiFilters += if (project.hasProperty("allAbis")) {
+                listOf("arm64-v8a", "x86_64")
+            } else {
+                listOf("arm64-v8a")
             }
         }
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
-    }
-
-    // The model file must stay uncompressed in the APK. Copying it out then
-    // is a plain read instead of a decompression of 2 GB.
-    androidResources {
-        noCompress += "gguf"
-    }
-
     buildTypes {
         release {
-            isMinifyEnabled = false
             // Signed with the debug key so the APK installs from the phone.
             // This APK is not for the Play Store.
             signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 
@@ -68,13 +43,38 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    buildFeatures {
+        compose = true
     }
 
     packaging {
-        jniLibs {
-            useLegacyPackaging = false
-        }
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    // These versions work with Android Gradle Plugin 8.13 and compileSdk 36.
+    // Newer Compose and AndroidX releases need AGP 9 and compileSdk 37.
+    implementation("androidx.compose.ui:ui:1.11.0")
+    implementation("androidx.compose.foundation:foundation:1.11.0")
+    implementation("androidx.compose.material3:material3:1.4.0")
+
+    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+
+    // On-device model runtime (Gemma 4 E2B and friends, CPU or GPU).
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
+
+    testImplementation("junit:junit:4.13.2")
+    // Android ships org.json. This copy lets the unit tests read it on the JVM.
+    testImplementation("org.json:json:20240303")
 }

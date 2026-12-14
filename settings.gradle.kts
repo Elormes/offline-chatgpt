@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "OfflineChatGPT"
+rootProject.name = "PocketAssistant"
 include(":app")

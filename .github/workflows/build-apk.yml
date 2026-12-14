@@ -1,7 +1,7 @@
 name: Build APK
 
-# The model is downloaded here, put inside the APK, and the APK is published.
-# The phone never downloads the model.
+# The app downloads its model on the phone, so this build is quick and the
+# APK stays small. A push to main builds the APK and publishes a release.
 
 on:
   push:
@@ -14,15 +14,6 @@ on:
       - ".github/workflows/build-apk.yml"
   workflow_dispatch:
     inputs:
-      model:
-        description: "Model file to put inside the APK"
-        type: choice
-        default: Qwen3.5-4B-UD-IQ3_XXS.gguf
-        options:
-          - Qwen3.5-4B-UD-IQ3_XXS.gguf
-          - Qwen3.5-4B-UD-IQ2_XXS.gguf
-          - Qwen3.5-4B-Q3_K_S.gguf
-          - Qwen3.5-4B-Q4_K_M.gguf
       publish:
         description: "Publish a GitHub release with the APK"
         type: boolean
@@ -38,24 +29,21 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      MODEL_FILE: ${{ inputs.model || 'Qwen3.5-4B-UD-IQ3_XXS.gguf' }}
-
+    timeout-minutes: 45
     steps:
       - name: Get the code
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.11.1"
+          gradle-version: "8.14.3"
 
       # v4 is needed: v3 tries to install the old "tools" package, which
       # Google removed from the SDK repository.
@@ -64,58 +52,28 @@ jobs:
         with:
           packages: "platform-tools"
 
-      - name: Install the NDK and build tools
+      - name: Install the build tools
         run: |
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager --install \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;27.2.12479018" \
-            "cmake;3.22.1"
+            "platforms;android-36" \
+            "build-tools;36.0.0"
 
-      - name: Show free disk space
-        run: df -h /
-
-      - name: Download the model into the app
-        run: |
-          mkdir -p app/src/main/assets
-          echo "Model: $MODEL_FILE"
-          curl -L --fail --retry 3 --retry-delay 5 \
-            -o app/src/main/assets/model.gguf \
-            "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/${MODEL_FILE}"
-          test -s app/src/main/assets/model.gguf
-          ls -lh app/src/main/assets/model.gguf
-
-      - name: Build the APK
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+      - name: Run the tests and build the APK
+        run: gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
 
       - name: Name the APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "offline-chatgpt-${MODEL_FILE%.gguf}.apk"
+          cp app/build/outputs/apk/release/app-release.apk pocket-assistant-arm64.apk
           ls -lh ./*.apk
-          du -h "offline-chatgpt-${MODEL_FILE%.gguf}.apk"
 
-      - name: Write a build summary
-        run: |
-          {
-            echo "### Offline ChatGPT APK"
-            echo ""
-            echo "- Model inside: `$MODEL_FILE`"
-            echo "- APK: `offline-chatgpt-${MODEL_FILE%.gguf}.apk`"
-            echo "- Size: $(du -h "offline-chatgpt-${MODEL_FILE%.gguf}.apk" | cut -f1)"
-            echo ""
-            echo "Download the APK from the release of this run."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # Release assets allow 2 GiB per file. Artifact storage on the free plan
-      # is 500 MB, so the APK goes to a release, not to an artifact.
       - name: Publish the release
         if: ${{ github.event_name == 'push' || inputs.publish }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-${{ github.run_number }}
-          name: Offline ChatGPT APK ${{ github.run_number }}
+          name: Pocket Assistant APK ${{ github.run_number }}
           body: |
-            Offline ChatGPT with `${{ env.MODEL_FILE }}` inside the APK.
-            No internet needed. Install this APK on the phone.
-          files: "offline-chatgpt-*.apk"
+            Pocket Assistant. Download the APK, then download the model inside
+            the app on the Model tab. The model needs Wi-Fi once.
+          files: "pocket-assistant-arm64.apk"
