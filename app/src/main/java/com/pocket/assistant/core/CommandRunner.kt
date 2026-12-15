@@ -11,6 +11,8 @@ import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.view.KeyEvent
+import com.pocket.assistant.hidden.HiddenPlayResult
+import com.pocket.assistant.hidden.HiddenScreenBridge
 import java.util.Calendar
 
 /**
@@ -268,6 +270,32 @@ class CommandRunner(
                 command.query.trim().replaceFirstChar { it.uppercase() }.ifBlank { "music" }
             }
             artist = pick.artist
+        }
+        if (app.key == "spotify" && settings.hiddenScreen) {
+            when (val hidden = HiddenScreenBridge.playSpotify(context, title, artist)) {
+                HiddenPlayResult.Played -> {
+                    val by = if (artist.isNotBlank()) " by $artist" else ""
+                    return note + "Playing \"$title\"$by on Spotify in the hidden screen."
+                }
+                else -> {
+                    val visible = MusicLauncher.play(context, app, title, artist)
+                    if (visible == MusicLauncher.PlayResult.FAILED) {
+                        return note + "Spotify did not open. Pick another music app in Settings."
+                    }
+                    val message = when (hidden) {
+                        HiddenPlayResult.NotConnected ->
+                            "Wireless debugging is off, so I opened Spotify and searched for \"$title\". " +
+                                "Tap the first result to play it."
+                        HiddenPlayResult.SpotifyOnMain ->
+                            "Spotify is open on your screen, so I opened the search on it. " +
+                                "Tap the first result to play it."
+                        else ->
+                            "I could not tap the first song on the hidden screen. I opened the search in Spotify. " +
+                                "Tap the first result to play it."
+                    }
+                    return note + message
+                }
+            }
         }
         val result = when (MusicLauncher.play(context, app, title, artist)) {
             MusicLauncher.PlayResult.FAILED ->
