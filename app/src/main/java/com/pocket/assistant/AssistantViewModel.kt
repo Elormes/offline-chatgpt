@@ -49,6 +49,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     fun isDownloaded(option: Llm.Option) = llm.isDownloaded(option)
 
+    fun partMb(option: Llm.Option) = llm.partMb(option)
+
     /**
      * The keyword table runs first and costs nothing. If nothing matches and
      * a model is loaded, Gemma picks a command from the same table. If Gemma

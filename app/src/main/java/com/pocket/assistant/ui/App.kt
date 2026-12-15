@@ -171,7 +171,7 @@ private fun StatusLine(state: ModelState) {
     val text = when (state) {
         ModelState.Idle -> "No model loaded. Open the Model tab."
         is ModelState.Downloading -> "Downloading ${state.doneMb} of ${state.totalMb} MB"
-        ModelState.Loading -> "Loading the model. This can take 10 seconds."
+        is ModelState.Loading -> "Loading the model. This can take 20 seconds."
         is ModelState.Ready -> "Model ready on ${state.backend}."
         is ModelState.Error -> state.message
     }
@@ -270,23 +270,14 @@ private fun ModelTab(vm: AssistantViewModel, modelState: ModelState) {
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Use Wi-Fi for the download. Load only one model at a time.",
+                text = "Use Wi-Fi for the download. A stopped download goes on from the same place. " +
+                    "Load one model at a time.",
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(modifier = Modifier.height(12.dp))
         }
         items(Llm.OPTIONS) { option ->
             ModelCard(option, modelState, vm)
-        }
-        if (modelState is ModelState.Error) {
-            item {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = modelState.message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
         }
     }
 }
@@ -295,7 +286,15 @@ private fun ModelTab(vm: AssistantViewModel, modelState: ModelState) {
 private fun ModelCard(option: Llm.Option, state: ModelState, vm: AssistantViewModel) {
     val downloaded = vm.isDownloaded(option)
     val ready = state is ModelState.Ready && state.modelId == option.id
-    val downloading = state is ModelState.Downloading
+    val downloading = (state as? ModelState.Downloading)?.takeIf { it.id == option.id }
+    val loading = (state as? ModelState.Loading)?.id == option.id
+    val error = (state as? ModelState.Error)?.takeIf { it.id == option.id }?.message
+    val stoppedMb = vm.partMb(option)
+    val otherBusy = when (state) {
+        is ModelState.Downloading -> state.id != option.id
+        is ModelState.Loading -> state.id != option.id
+        else -> false
+    }
 
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -303,24 +302,37 @@ private fun ModelCard(option: Llm.Option, state: ModelState, vm: AssistantViewMo
             Spacer(modifier = Modifier.height(4.dp))
             when {
                 ready -> Text("Loaded on ${(state as ModelState.Ready).backend}.")
-                downloading -> {
-                    Text("Downloading...")
+                downloading != null -> {
+                    Text("Downloading ${downloading.doneMb} of ${downloading.totalMb} MB")
                     LinearProgressIndicator(
-                        progress = { (state as ModelState.Downloading).progress },
+                        progress = { downloading.progress },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                     )
                 }
-                else -> Text(if (downloaded) "Downloaded." else "Not downloaded.")
+                loading -> Text("Loading. This can take 20 seconds.")
+                downloaded -> Text("Downloaded.")
+                stoppedMb > 0 -> Text("$stoppedMb MB is on the phone. Tap Continue to finish.")
+                else -> Text("Not downloaded.")
+            }
+            if (error != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!downloaded && !downloading) {
-                    Button(onClick = { vm.downloadModel(option) }) { Text("Download") }
+                if (!downloaded && downloading == null && !loading) {
+                    Button(onClick = { vm.downloadModel(option) }, enabled = !otherBusy) {
+                        Text(if (stoppedMb > 0) "Continue" else "Download")
+                    }
                 }
-                if (downloaded && !ready) {
-                    Button(onClick = { vm.loadModel(option) }) { Text("Load") }
+                if (downloaded && !ready && !loading) {
+                    Button(onClick = { vm.loadModel(option) }, enabled = !otherBusy) { Text("Load") }
                 }
-                if (downloaded && !downloading) {
+                if (downloaded && downloading == null && !loading) {
                     OutlinedButton(onClick = { vm.deleteModel(option) }) { Text("Delete") }
                 }
             }
