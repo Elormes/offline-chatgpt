@@ -35,6 +35,7 @@ object MusicLauncher {
     val APPS = listOf(
         MusicApp("spotify", "Spotify", listOf("com.spotify.music")),
         MusicApp("ytmusic", "YouTube Music", listOf("com.google.android.apps.youtube.music")),
+        MusicApp("youtube", "YouTube", listOf("com.google.android.youtube")),
         MusicApp(
             "device", "Phone music app",
             listOf(
@@ -53,6 +54,26 @@ object MusicLauncher {
     )
 
     fun byKey(key: String): MusicApp = APPS.firstOrNull { it.key == key } ?: APPS[0]
+
+    /**
+     * Finds the music app that the user names, like "YouTube Music" or
+     * "Spotify". Returns null when the words name no app in [APPS].
+     */
+    fun byName(name: String): MusicApp? {
+        val text = name.lowercase().trim()
+        if (text.isEmpty()) return null
+        return when {
+            text.contains("youtube music") || text.contains("you tube music") ||
+                text.contains("yt music") || text.contains("ytmusic") -> byKey("ytmusic")
+            text.contains("youtube") || text.contains("you tube") || text == "yt" -> byKey("youtube")
+            text.contains("spotify") -> byKey("spotify")
+            text.contains("samsung music") || text.contains("phone music") ||
+                text.contains("device") -> byKey("device")
+            text.contains("this app") || text.contains("built-in") || text.contains("built in") ||
+                text.contains("pocket") || text.contains("local player") -> byKey("this")
+            else -> null
+        }
+    }
 
     /**
      * The app that plays the music. "auto" takes the first music app on the
@@ -92,7 +113,8 @@ object MusicLauncher {
 
     /**
      * The app's own search link. Spotify takes "spotify:search:", YouTube
-     * Music takes a normal web link that opens in the app.
+     * Music takes a normal web link that opens in the app. YouTube takes
+     * the Android search action, which opens its search results.
      */
     private fun searchIntent(app: MusicApp, query: String): Intent? {
         val text = Uri.encode(query)
@@ -102,6 +124,9 @@ object MusicLauncher {
                 Intent.ACTION_VIEW,
                 Uri.parse("https://music.youtube.com/search?q=$text"),
             )
+            "youtube" -> Intent(Intent.ACTION_SEARCH)
+                .putExtra(SearchManager.QUERY, query)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             else -> null
         }
     }
@@ -149,7 +174,7 @@ object MusicLauncher {
 
         // 1. Ask the app's media service to search and start the first song.
         //    YouTube Music plays the song this way. Spotify blocks the service.
-        if (packageName != null && app.key != "spotify" && app.key != "device") {
+        if (packageName != null && app.key != "spotify" && app.key != "device" && app.key != "youtube") {
             if (playWithBrowser(context, packageName, query)) return PlayResult.PLAYED
         }
 
