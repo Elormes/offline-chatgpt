@@ -190,17 +190,51 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             answerQuestion(command.question)
             return
         }
-        handleCommand(command)
+        val ready = if (command is Command.Play) pickSong(command) else command
+        handleCommand(ready)
     }
 
     /** The model gave no usable command. Simple key words still work. */
     private suspend fun fallbackToKeywords(text: String) {
         val direct = CommandParser.parse(text)
         if (direct !is Command.Ask) {
-            handleCommand(direct)
+            val ready = if (direct is Command.Play) pickSong(direct) else direct
+            handleCommand(ready)
             return
         }
         answerQuestion(text)
+    }
+
+    /**
+     * Asks Gemma for one real song that fits the music request, so "play
+     * Halloween music" searches the music app for a Halloween song instead
+     * of just the words. Returns the same command when Gemma cannot name one.
+     */
+    private suspend fun pickSong(play: Command.Play): Command.Play {
+        if (play.title.isNotBlank()) return play
+        val prompt = buildString {
+            appendLine("The user asked their phone to play: \"${play.query}\"")
+            appendLine("Pick one real, famous song that fits the request.")
+            appendLine("If the request names a mood, a season, or an event (for example Halloween, Christmas, a workout), pick a famous song that fits it.")
+            appendLine("If the user names a song, keep that song.")
+            appendLine("Answer with one JSON object only, like {\"title\":\"Thriller\",\"artist\":\"Michael Jackson\"}.")
+            appendLine("If you do not know a fitting song, use {\"search\":\"short search words\"}.")
+            append("JSON:")
+        }
+        val raw = try {
+            llm.answer(prompt, MUSIC_SYSTEM, temperature = 0.3)
+        } catch (e: Exception) {
+            return play
+        }
+        val fields = RouterReply.parse(raw) ?: return play
+        val title = fields["title"]?.trim().orEmpty()
+        val artist = fields["artist"]?.trim().orEmpty()
+        val search = fields["search"]?.trim().orEmpty()
+        return when {
+            title.isNotEmpty() -> play.copy(title = title.take(80), artist = artist.take(80))
+            search.isNotEmpty() -> play.copy(title = search.take(80))
+            else -> play
+        }
     }
 
     /** Answers a question with Gemma, with the best notes as context. */
@@ -364,5 +398,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             "You are the intent router of a phone assistant. " +
                 "Read the sentence, find what the user wants, and answer with one JSON object only. " +
                 "No other words."
+
+        const val MUSIC_SYSTEM =
+            "You pick one song for a music app. Answer with one JSON object only. No other words."
     }
 }
