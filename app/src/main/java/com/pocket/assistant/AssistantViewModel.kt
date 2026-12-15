@@ -4,19 +4,24 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.pocket.assistant.core.AppSettings
 import com.pocket.assistant.core.Command
 import com.pocket.assistant.core.CommandParser
 import com.pocket.assistant.core.CommandRunner
 import com.pocket.assistant.core.CommandSpecs
+import com.pocket.assistant.core.GmailClient
 import com.pocket.assistant.core.Llm
 import com.pocket.assistant.core.ModelState
+import com.pocket.assistant.core.MusicLauncher
 import com.pocket.assistant.core.NoteFile
 import com.pocket.assistant.core.NoteStore
 import com.pocket.assistant.core.RouterReply
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class Pending(val command: Command, val description: String)
 
@@ -41,10 +46,23 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private val _noteList = MutableStateFlow<List<NoteFile>>(emptyList())
     val noteList: StateFlow<List<NoteFile>> = _noteList.asStateFlow()
 
+    private val _settings = MutableStateFlow(AppSettings.load(app))
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
     val modelState: StateFlow<ModelState> = llm.state
 
     init {
         refreshNotes()
+        autoLoadLastModel()
+    }
+
+    /** Loads the model that was loaded last time, so the user can ask at once. */
+    private fun autoLoadLastModel() {
+        val id = _settings.value.lastModelId
+        if (id.isBlank()) return
+        if (llm.state.value !is ModelState.Idle) return
+        val option = Llm.OPTIONS.firstOrNull { it.id == id } ?: return
+        if (isDownloaded(option)) llm.load(option)
     }
 
     fun isDownloaded(option: Llm.Option) = llm.isDownloaded(option)
@@ -60,24 +78,47 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         if (text.isBlank()) return
         val direct = CommandParser.parse(text)
         if (direct !is Command.Ask) {
-            when (direct) {
-                is Command.Note -> {
-                    notes.add(direct.text)
-                    refreshNotes()
-                    addLog("Note saved.")
-                }
-                Command.Battery -> addLog(runner.run(Command.Battery))
-                else -> _pending.value = Pending(direct, runner.describe(direct))
-            }
+            handleCommand(direct)
             return
         }
         handleQuestion(text)
     }
 
+    /** Runs simple commands at once. Others wait for the user to confirm. */
+    private fun handleCommand(command: Command) {
+        when {
+            command is Command.Note -> {
+                notes.add(command.text)
+                refreshNotes()
+                addLog("Note saved.")
+            }
+            isImmediate(command) -> runNow(command)
+            else -> _pending.value = Pending(command, runner.describe(command))
+        }
+    }
+
+    private fun isImmediate(command: Command): Boolean = when (command) {
+        Command.Battery,
+        Command.MusicPause,
+        Command.MusicResume,
+        Command.MusicNext,
+        Command.MusicPrevious,
+        Command.MusicStop,
+        is Command.Mail -> true
+        else -> false
+    }
+
+    private fun runNow(command: Command) {
+        viewModelScope.launch {
+            val line = withContext(Dispatchers.IO) { runner.run(command) }
+            addLog(line)
+        }
+    }
+
     fun confirm() {
         val item = _pending.value ?: return
         _pending.value = null
-        addLog(runner.run(item.command))
+        runNow(item.command)
     }
 
     fun cancel() {
@@ -103,7 +144,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 if (!text.trim().endsWith("?")) {
                     val command = routeWithGemma(text)
                     if (command != null) {
-                        _pending.value = Pending(command, runner.describe(command))
+                        handleCommand(command)
                         return@launch
                     }
                 }
@@ -132,10 +173,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         val prompt = buildString {
             appendLine("Commands:")
             for (spec in CommandSpecs.all) {
-                if (spec.id == ASK_ID || spec.fields.isEmpty()) continue
+                if (spec.id == ASK_ID) continue
+                val fields = if (spec.fields.isEmpty()) "" else " Fields: ${spec.fields.joinToString(", ")}."
                 appendLine(
-                    "- ${spec.id}: ${spec.detail} " +
-                        "Fields: ${spec.fields.joinToString(", ")}. " +
+                    "- ${spec.id}: ${spec.detail}$fields " +
                         "Example: ${spec.examples.firstOrNull().orEmpty()}"
                 )
             }
@@ -178,9 +219,67 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     fun downloadModel(option: Llm.Option) = llm.download(option)
 
-    fun loadModel(option: Llm.Option) = llm.load(option)
+    fun loadModel(option: Llm.Option) {
+        if (_settings.value.lastModelId != option.id) {
+            updateSettings(_settings.value.copy(lastModelId = option.id))
+        }
+        llm.load(option)
+    }
 
-    fun deleteModel(option: Llm.Option) = llm.delete(option)
+    fun deleteModel(option: Llm.Option) {
+        if (_settings.value.lastModelId == option.id) {
+            updateSettings(_settings.value.copy(lastModelId = ""))
+        }
+        llm.delete(option)
+    }
+
+    // ---------- settings ----------
+
+    private fun updateSettings(next: AppSettings) {
+        AppSettings.save(getApplication(), next)
+        _settings.value = next
+        runner.settings = next
+    }
+
+    fun saveGmail(user: String, password: String) {
+        val next = _settings.value.copy(
+            gmailUser = user.trim(),
+            gmailPassword = password.replace(" ", "").trim()
+        )
+        updateSettings(next)
+        addLog(if (next.gmailReady) "Gmail saved for ${next.gmailUser}." else "Gmail is not set.")
+    }
+
+    fun clearGmail() {
+        updateSettings(_settings.value.copy(gmailUser = "", gmailPassword = ""))
+        addLog("Gmail removed.")
+    }
+
+    fun testGmail() {
+        val current = _settings.value
+        if (!current.gmailReady) {
+            addLog("Type the Gmail address and app password first.")
+            return
+        }
+        viewModelScope.launch {
+            val line = withContext(Dispatchers.IO) {
+                try {
+                    val mails = GmailClient(current.gmailUser, current.gmailPassword).fetchRecent(1)
+                    if (mails.isEmpty()) "Gmail works. The inbox has no email."
+                    else "Gmail works. Newest: ${mails.first().subject}"
+                } catch (e: Exception) {
+                    e.message ?: "Gmail did not answer."
+                }
+            }
+            addLog(line)
+        }
+    }
+
+    fun setMusicApp(key: String) {
+        updateSettings(_settings.value.copy(musicApp = key))
+        val label = if (key == "auto") "Auto" else MusicLauncher.byKey(key).label
+        addLog("Music app: $label.")
+    }
 
     private fun addLog(line: String) {
         _log.value = (listOf(line) + _log.value).take(30)
