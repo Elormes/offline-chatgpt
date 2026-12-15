@@ -213,6 +213,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Asks Gemma what the user wants and which fields fit. */
     private suspend fun routeWithGemma(text: String): Routed {
+        val defaultApp = MusicLauncher.resolve(getApplication(), _settings.value.musicApp).label
         val prompt = buildString {
             appendLine("You pick one phone command for the user's sentence. The user may use any words.")
             appendLine("Think about what the user wants to do, not the exact words.")
@@ -224,10 +225,15 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                         "Example: ${spec.examples.firstOrNull().orEmpty()}"
                 )
             }
+            appendLine("The default music app is $defaultApp. Use it only when the user does not name a music app.")
             appendLine("Rules:")
             appendLine("- Answer with one JSON object only. No other words.")
             appendLine("- Use only the ids from the list.")
             appendLine("- Pick the command that best fits what the user wants to do.")
+            appendLine("- Fill every field that the user clearly gave. Keep the user's own words for app names.")
+            appendLine("- If the user names a music app, put that name in the app field of play.")
+            appendLine("- If the user does not name a music app, leave the app field out.")
+            appendLine("- Example: \"play music from YouTube\" gives {\"id\":\"play\",\"query\":\"music\",\"app\":\"YouTube\"}.")
             appendLine("- If no command fits, use {\"id\":\"none\"}.")
             appendLine("- Example: {\"id\":\"alarm\",\"hour\":6,\"minute\":30}")
             appendLine("Sentence: \"$text\"")
