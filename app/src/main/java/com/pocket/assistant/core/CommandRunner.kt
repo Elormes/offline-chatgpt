@@ -5,22 +5,29 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
+import android.provider.Settings as AndroidSettings
 import android.view.KeyEvent
+import com.pocket.assistant.hidden.DeviceNotification
 import com.pocket.assistant.hidden.HiddenPlayResult
 import com.pocket.assistant.hidden.HiddenScreenBridge
+import com.pocket.assistant.notifications.NotificationStore
+import com.pocket.assistant.notifications.PhoneNotification
+import com.pocket.assistant.notifications.ReplyResult
 import java.util.Calendar
 
 /**
  * Runs one Command with normal Android intents. Every call returns a short
  * line that the app shows to the user.
  *
- * Gmail calls and music playback can block, so the view model runs them on
- * a background thread.
+ * Gmail calls, music playback, the hidden screen, and the notification
+ * listener can block, so the view model runs commands on a background thread.
  */
 class CommandRunner(
     private val context: Context,
@@ -31,6 +38,8 @@ class CommandRunner(
 
     /** The newest emails from the last read. Mark, delete and reply use it. */
     private var lastMails: List<Mail> = emptyList()
+
+    private val noAdb = "Connect the hidden screen in Settings first. It needs Wireless debugging."
 
     fun describe(command: Command): String = when (command) {
         is Command.Call -> "Call ${command.target}?"
@@ -43,14 +52,42 @@ class CommandRunner(
         is Command.Note -> "Save this note: ${command.text}"
         is Command.Ask -> "Ask the model: ${command.question}"
         is Command.OpenApp -> "Open ${command.name}?"
+        is Command.OpenTab -> "Open the ${command.name} tab?"
+        is Command.OpenScreen -> "Open ${command.target}?"
         is Command.Torch -> if (command.on) "Turn on the flashlight?" else "Turn off the flashlight?"
         Command.Battery -> "Check the battery?"
+        is Command.Volume -> "Change the volume?"
+        is Command.PhoneKeyAction -> when (command.key) {
+            PhoneKey.BACK -> "Go back?"
+            PhoneKey.HOME -> "Go home?"
+            PhoneKey.RECENTS -> "Show recent apps?"
+            PhoneKey.SCREENSHOT -> "Take a screenshot?"
+        }
+        is Command.Toggle -> {
+            val name = when (command.kind) {
+                ToggleKind.WIFI -> "Wi-Fi"
+                ToggleKind.BLUETOOTH -> "Bluetooth"
+                ToggleKind.AIRPLANE -> "Airplane mode"
+                ToggleKind.DND -> "Do Not Disturb"
+                ToggleKind.ROTATION -> "Auto-rotate"
+            }
+            if (command.kind == ToggleKind.ROTATION) {
+                if (command.on) "Turn on auto-rotate?" else "Lock rotation?"
+            } else {
+                "Turn $name ${if (command.on) "on" else "off"}?"
+            }
+        }
         is Command.Play -> describePlay(command)
         Command.MusicPause -> "Pause the music?"
         Command.MusicResume -> "Play the music again?"
         Command.MusicNext -> "Go to the next song?"
         Command.MusicPrevious -> "Go to the previous song?"
         Command.MusicStop -> "Stop the music?"
+        is Command.Search -> "Search ${command.app} for \"${command.query}\"?"
+        is Command.ScreenQuestion -> "Read the screen?"
+        is Command.ScreenTask -> "Do this on the hidden screen: ${command.task}"
+        Command.Notifications -> "Read your notifications?"
+        is Command.NotificationReply -> "Reply to ${command.target}: \"${command.text}\"?"
         is Command.Mail -> if (command.unreadOnly) "Read unread email?" else "Read email?"
         is Command.MailMark -> {
             val picked = pickMails(command.target)
@@ -82,14 +119,24 @@ class CommandRunner(
             }
             is Command.Ask -> "Ask is handled by the model."
             is Command.OpenApp -> openApp(command.name)
+            is Command.OpenTab -> "Open the tab from the app."
+            is Command.OpenScreen -> openScreen(command.target)
             is Command.Torch -> torch(command.on)
             Command.Battery -> battery()
+            is Command.Volume -> volume(command.action)
+            is Command.PhoneKeyAction -> phoneKey(command.key)
+            is Command.Toggle -> toggle(command.kind, command.on)
             is Command.Play -> playMusic(command)
             Command.MusicPause -> musicKey(KeyEvent.KEYCODE_MEDIA_PAUSE, "Paused.")
             Command.MusicResume -> musicKey(KeyEvent.KEYCODE_MEDIA_PLAY, "Playing.")
             Command.MusicNext -> musicKey(KeyEvent.KEYCODE_MEDIA_NEXT, "Next song.")
             Command.MusicPrevious -> musicKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Previous song.")
             Command.MusicStop -> musicKey(KeyEvent.KEYCODE_MEDIA_PAUSE, "Music stopped.")
+            is Command.Search -> searchInApp(command.app, command.query)
+            is Command.ScreenQuestion -> "Reading the screen is handled by the model."
+            is Command.ScreenTask -> "Screen tasks are handled by the model."
+            Command.Notifications -> readNotifications()
+            is Command.NotificationReply -> replyToPerson(command.target, command.text)
             is Command.Mail -> readMail(command.unreadOnly)
             is Command.MailMark -> markMail(command.read, command.target)
             is Command.MailDelete -> deleteMail(command.target)
@@ -124,11 +171,21 @@ class CommandRunner(
 
     private fun message(target: String, text: String): String {
         val number = number(target) ?: return "I could not find $target in your contacts."
+        if (text.isNotBlank() && settings.hiddenScreen && HiddenScreenBridge.connected()) {
+            if (HiddenScreenBridge.sendSmsHidden(context, number, text)) {
+                return "Message sent to $target."
+            }
+        }
         val uri = Uri.parse("smsto:" + Uri.encode(number))
         val intent = Intent(Intent.ACTION_SENDTO, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (text.isNotBlank()) intent.putExtra("sms_body", text)
-        context.startActivity(intent)
-        return "Opened a message to $target."
+        return try {
+            context.startActivity(intent)
+            if (text.isBlank()) "Opened a message to $target."
+            else "Opened a message to $target. Tap Send."
+        } catch (e: ActivityNotFoundException) {
+            "No messaging app found."
+        }
     }
 
     private fun number(target: String): String? {
@@ -200,6 +257,129 @@ class CommandRunner(
         return "Opened ${match.loadLabel(pm)}."
     }
 
+    private fun openScreen(target: String): String {
+        val pair: Pair<Intent, String> = when (target) {
+            "alarms" -> Intent(AlarmClock.ACTION_SHOW_ALARMS) to "alarms"
+            "timer" -> if (Build.VERSION.SDK_INT >= 26) {
+                Intent(AlarmClock.ACTION_SHOW_TIMERS) to "timer"
+            } else {
+                Intent(AlarmClock.ACTION_SHOW_ALARMS) to "clock"
+            }
+            "wifi" -> Intent(AndroidSettings.ACTION_WIFI_SETTINGS) to "Wi-Fi settings"
+            "bluetooth" -> Intent(AndroidSettings.ACTION_BLUETOOTH_SETTINGS) to "Bluetooth settings"
+            "sound" -> Intent(AndroidSettings.ACTION_SOUND_SETTINGS) to "sound settings"
+            "display" -> Intent(AndroidSettings.ACTION_DISPLAY_SETTINGS) to "display settings"
+            "battery" -> Intent(AndroidSettings.ACTION_BATTERY_SAVER_SETTINGS) to "battery saver"
+            "location" -> Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS) to "location settings"
+            "apps" -> Intent(AndroidSettings.ACTION_APPLICATION_SETTINGS) to "apps settings"
+            "notifications" -> Intent("android.settings.NOTIFICATION_SETTINGS") to "notification settings"
+            "date" -> Intent(AndroidSettings.ACTION_DATE_SETTINGS) to "date and time settings"
+            "language" -> Intent(AndroidSettings.ACTION_LOCALE_SETTINGS) to "language settings"
+            "storage" -> Intent(AndroidSettings.ACTION_INTERNAL_STORAGE_SETTINGS) to "storage settings"
+            "security" -> Intent(AndroidSettings.ACTION_SECURITY_SETTINGS) to "security settings"
+            "accessibility" -> Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS) to "accessibility settings"
+            "developer" -> Intent(AndroidSettings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) to "developer options"
+            "airplane" -> Intent(AndroidSettings.ACTION_AIRPLANE_MODE_SETTINGS) to "airplane mode settings"
+            else -> return "I do not know that screen."
+        }
+        val intent = pair.first.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            "Opened ${pair.second}."
+        } catch (e: Exception) {
+            "I could not open ${pair.second}."
+        }
+    }
+
+    private fun volume(action: VolumeAction): String {
+        val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return "No sound control on this phone."
+        val direction = when (action) {
+            VolumeAction.UP -> AudioManager.ADJUST_RAISE
+            VolumeAction.DOWN -> AudioManager.ADJUST_LOWER
+            VolumeAction.MUTE -> AudioManager.ADJUST_MUTE
+            VolumeAction.UNMUTE -> AudioManager.ADJUST_UNMUTE
+        }
+        manager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
+        val max = maxOf(1, manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+        val percent = 100 * manager.getStreamVolume(AudioManager.STREAM_MUSIC) / max
+        return when (action) {
+            VolumeAction.UP, VolumeAction.DOWN -> "Media volume is $percent percent."
+            VolumeAction.MUTE -> "Media volume muted."
+            VolumeAction.UNMUTE -> "Sound is on. Media volume is $percent percent."
+        }
+    }
+
+    private fun phoneKey(key: PhoneKey): String {
+        if (key == PhoneKey.SCREENSHOT) {
+            val path = HiddenScreenBridge.screenshot(context)
+            return when {
+                path == null && !HiddenScreenBridge.connected() -> noAdb
+                path == null -> "I could not take the screenshot."
+                path.startsWith("/sdcard/Pictures/") ->
+                    "Screenshot saved in Pictures/${path.removePrefix("/sdcard/Pictures/").substringBeforeLast('/')}."
+                else -> "Screenshot saved at $path."
+            }
+        }
+        if (!HiddenScreenBridge.connected()) return noAdb
+        val done = HiddenScreenBridge.phoneKey(context, key)
+        if (!done) return "I could not press that key."
+        return when (key) {
+            PhoneKey.BACK -> "Went back."
+            PhoneKey.HOME -> "Went home."
+            PhoneKey.RECENTS -> "Opened recent apps."
+            PhoneKey.SCREENSHOT -> "Screenshot taken."
+        }
+    }
+
+    private fun toggle(kind: ToggleKind, on: Boolean): String {
+        val name = when (kind) {
+            ToggleKind.WIFI -> "Wi-Fi"
+            ToggleKind.BLUETOOTH -> "Bluetooth"
+            ToggleKind.AIRPLANE -> "Airplane mode"
+            ToggleKind.DND -> "Do Not Disturb"
+            ToggleKind.ROTATION -> "Auto-rotate"
+        }
+        if (HiddenScreenBridge.connected() && HiddenScreenBridge.toggle(context, kind, on)) {
+            return when (kind) {
+                ToggleKind.ROTATION -> if (on) "Auto-rotate is on." else "Rotation is locked."
+                else -> "$name is ${if (on) "on" else "off"}."
+            }
+        }
+        val fallback = when (kind) {
+            ToggleKind.WIFI -> "wifi"
+            ToggleKind.BLUETOOTH -> "bluetooth"
+            ToggleKind.AIRPLANE -> "airplane"
+            ToggleKind.DND -> "notifications"
+            ToggleKind.ROTATION -> "display"
+        }
+        if (!HiddenScreenBridge.connected()) {
+            return "Wireless debugging is off, so I opened the settings for you. " + openScreen(fallback)
+        }
+        return "I could not switch $name. " + openScreen(fallback)
+    }
+
+    private fun searchInApp(appName: String, query: String): String {
+        val target = AppSearch.byName(appName)
+            ?: return "I can search Spotify, YouTube Music, YouTube, Maps, Play Store, and Contacts."
+        val pkg = AppSearch.installedPackage(context, target)
+            ?: return "${target.label} is not on this phone."
+        val parts = AppSearch.intentParts(target, query)
+            ?: return "I cannot search in ${target.label}."
+        if (settings.hiddenScreen && HiddenScreenBridge.connected()) {
+            val label = HiddenScreenBridge.searchFirstHidden(
+                context, pkg, parts.first, parts.second, parts.third
+            )
+            if (!label.isNullOrBlank()) {
+                return "Opened the first ${target.label} result: $label."
+            }
+        }
+        if (AppSearch.openVisible(context, target, pkg, query)) {
+            return "I opened ${target.label} and searched for \"$query\". Tap the first result."
+        }
+        return "I could not open ${target.label}."
+    }
+
     private fun torch(on: Boolean): String {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val id = manager.cameraIdList.firstOrNull { camera ->
@@ -221,6 +401,70 @@ class CommandRunner(
         val h = if (hour % 12 == 0) 12 else hour % 12
         val suffix = if (hour < 12) "am" else "pm"
         return if (minute == 0) "$h $suffix" else "$h:%02d $suffix".format(minute)
+    }
+
+    // ---------- notifications ----------
+
+    private fun readNotifications(): String {
+        val hasAccess = NotificationStore.hasAccess(context)
+        var phones = if (hasAccess) NotificationStore.active(context) else emptyList()
+        if (hasAccess && phones.isEmpty()) {
+            Thread.sleep(350)
+            phones = NotificationStore.active(context)
+        }
+        if (phones.isNotEmpty()) return formatPhone(phones)
+        val device = HiddenScreenBridge.deviceNotifications(context)
+        if (device != null) {
+            if (device.isEmpty()) return "You have no notifications."
+            return formatDevice(device)
+        }
+        if (!hasAccess) {
+            return "Allow notification access in the Settings tab first, or connect the hidden screen."
+        }
+        return "You have no notifications."
+    }
+
+    private fun formatPhone(list: List<PhoneNotification>): String {
+        val out = StringBuilder(if (list.size == 1) "1 notification:" else "Notifications:")
+        list.take(6).forEachIndexed { index, item ->
+            out.append("\n").append(index + 1).append(". ").append(item.app)
+            if (item.title.isNotBlank()) out.append(": ").append(item.title)
+            if (item.text.isNotBlank()) {
+                out.append(" - ").append(item.text.replace(Regex("\\s+"), " ").take(100))
+            }
+        }
+        return out.toString()
+    }
+
+    private fun formatDevice(list: List<DeviceNotification>): String {
+        val out = StringBuilder(if (list.size == 1) "1 notification:" else "Notifications:")
+        list.take(6).forEachIndexed { index, item ->
+            out.append("\n").append(index + 1).append(". ").append(item.app.ifBlank { item.pkg })
+            if (item.title.isNotBlank()) out.append(": ").append(item.title)
+            if (item.text.isNotBlank()) {
+                out.append(" - ").append(item.text.replace(Regex("\\s+"), " ").take(100))
+            }
+        }
+        return out.toString()
+    }
+
+    private fun replyToPerson(target: String, text: String): String {
+        val access = NotificationStore.hasAccess(context)
+        if (access) {
+            when (NotificationStore.reply(context, target, text)) {
+                ReplyResult.Sent -> return "Replied to $target."
+                ReplyResult.Failed -> return "I could not send the reply to $target."
+                else -> {}
+            }
+        }
+        if (number(target) != null) {
+            val line = message(target, text)
+            return if (access) line else "Notification access is off. $line"
+        }
+        if (!access) {
+            return "Allow notification access in the Settings tab first, then try again."
+        }
+        return "I found no notification from $target with a reply box."
     }
 
     // ---------- music ----------
@@ -271,30 +515,31 @@ class CommandRunner(
             }
             artist = pick.artist
         }
-        if (app.key == "spotify" && settings.hiddenScreen) {
-            when (val hidden = HiddenScreenBridge.playSpotify(context, title, artist)) {
-                HiddenPlayResult.Played -> {
+        val hiddenApps = setOf("spotify", "ytmusic", "youtube")
+        if (settings.hiddenScreen && app.key in hiddenApps) {
+            val pkg = AppFinder.installedPackage(context, app.packages)
+            if (pkg != null) {
+                val hidden = HiddenScreenBridge.playMusicHidden(context, app, pkg, title, artist)
+                if (hidden == HiddenPlayResult.Played) {
                     val by = if (artist.isNotBlank()) " by $artist" else ""
-                    return note + "Playing \"$title\"$by on Spotify in the hidden screen."
+                    return note + "Playing \"$title\"$by on ${app.label} in the hidden screen."
                 }
-                else -> {
-                    val visible = MusicLauncher.play(context, app, title, artist)
-                    if (visible == MusicLauncher.PlayResult.FAILED) {
-                        return note + "Spotify did not open. Pick another music app in Settings."
-                    }
-                    val message = when (hidden) {
-                        HiddenPlayResult.NotConnected ->
-                            "Wireless debugging is off, so I opened Spotify and searched for \"$title\". " +
-                                "Tap the first result to play it."
-                        HiddenPlayResult.SpotifyOnMain ->
-                            "Spotify is open on your screen, so I opened the search on it. " +
-                                "Tap the first result to play it."
-                        else ->
-                            "I could not tap the first song on the hidden screen. I opened the search in Spotify. " +
-                                "Tap the first result to play it."
-                    }
-                    return note + message
+                val visible = MusicLauncher.play(context, app, title, artist)
+                if (visible == MusicLauncher.PlayResult.FAILED) {
+                    return note + "${app.label} did not open. Pick another music app in Settings."
                 }
+                val message = when (hidden) {
+                    HiddenPlayResult.NotConnected ->
+                        "Wireless debugging is off, so I opened ${app.label} and searched for \"$title\". " +
+                            "Tap the first result to play it."
+                    HiddenPlayResult.AppOnMain ->
+                        "${app.label} is open on your screen, so I opened the search on it. " +
+                            "Tap the first result to play it."
+                    else ->
+                        "I could not tap the first result on the hidden screen. I opened the search in ${app.label}. " +
+                            "Tap the first result to play it."
+                }
+                return note + message
             }
         }
         val result = when (MusicLauncher.play(context, app, title, artist)) {
