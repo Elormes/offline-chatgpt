@@ -69,6 +69,17 @@
         <receiver
             android:name=".hidden.PairingReplyReceiver"
             android:exported="false" />
+
+        <!-- Reads notifications and sends quick replies after the user allows it. -->
+        <service
+            android:name=".notifications.PocketNotificationListener"
+            android:label="@string/app_name"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>
