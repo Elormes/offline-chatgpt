@@ -2,16 +2,27 @@ package com.pocket.assistant
 
 import com.pocket.assistant.core.Command
 import com.pocket.assistant.core.CommandSpecs
+import com.pocket.assistant.core.MailTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CommandSpecsTest {
 
     @Test
-    fun tableHasTenUniqueCommands() {
-        assertEquals(10, CommandSpecs.all.size)
-        assertEquals(10, CommandSpecs.all.map { it.id }.toSet().size)
+    fun tableHasUniqueCommands() {
+        val ids = CommandSpecs.all.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        assertTrue(
+            ids.containsAll(
+                listOf(
+                    "call", "message", "alarm", "timer", "event", "note", "open",
+                    "torch", "battery", "play", "pause", "resume", "next", "previous",
+                    "stop", "email", "reply", "mail_mark", "mail_delete", "mail", "ask"
+                )
+            )
+        )
     }
 
     @Test
@@ -19,6 +30,8 @@ class CommandSpecsTest {
         assertNotNull(CommandSpecs.byId("call"))
         assertNotNull(CommandSpecs.byId("alarm"))
         assertNotNull(CommandSpecs.byId("ask"))
+        assertNotNull(CommandSpecs.byId("play"))
+        assertNotNull(CommandSpecs.byId("mail"))
     }
 
     @Test
@@ -43,5 +56,21 @@ class CommandSpecsTest {
     fun badHourIsRejected() {
         val spec = CommandSpecs.byId("alarm")!!
         assertEquals(null, spec.fromArgs(mapOf("id" to "alarm", "hour" to "77")))
+    }
+
+    @Test
+    fun modelFieldsBuildMailMark() {
+        val spec = CommandSpecs.byId("mail_mark")!!
+        val command = spec.fromArgs(mapOf("state" to "read", "target" to "all emails"))
+        assertEquals(Command.MailMark(true, MailTarget.All), command)
+    }
+
+    @Test
+    fun modelFieldsBuildEmail() {
+        val spec = CommandSpecs.byId("email")!!
+        val command = spec.fromArgs(
+            mapOf("to" to "anna@example.com", "text" to "I am late")
+        )
+        assertEquals(Command.Email("anna@example.com", "I am late"), command)
     }
 }

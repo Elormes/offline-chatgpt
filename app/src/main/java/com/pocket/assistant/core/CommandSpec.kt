@@ -31,11 +31,136 @@ object CommandSpecs {
         return null
     }
 
+    private fun plain(text: String): String =
+        text.trim().replace(Regex("\\s+"), " ").trimEnd('.', '!', '?').trim()
+
     private fun number(fields: Map<String, String>, key: String, max: Int): Int? {
         val digits = fields[key]?.filter { it.isDigit() } ?: return null
         val value = digits.toIntOrNull() ?: return null
         return if (value in 0..max) value else null
     }
+
+    private val mailWords = Regex("""\b(e-?mails?|mails?|inbox|gmail|messages?)\b""", RegexOption.IGNORE_CASE)
+
+    private val pauseWords = Regex("""^(pause|pause music|pause the music|pause the song)$""", RegexOption.IGNORE_CASE)
+    private val resumeWords = Regex(
+        """^(resume|resume music|continue|continue music|unpause|carry on)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val nextWords = Regex("""^(next|next song|next track|skip|skip song|skip track)$""", RegexOption.IGNORE_CASE)
+    private val previousWords = Regex(
+        """^(previous|previous song|previous track|go back|back a track|last song)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val stopWords = Regex(
+        """^(stop|stop music|stop the music|turn off the music|silence)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val playStart = Regex("""(?i)^(play|put on)\s+(.+)$""")
+    private val markStart = Regex("""(?i)^(mark|set)\s+(.+?)\s+(?:as\s+)?(read|unread)$""")
+    private val markOnly = Regex("""(?i)^(mark|set)\s+(?:as\s+)?(read|unread)$""")
+    private val deleteStart = Regex("""(?i)^(delete|remove|trash)\s+(.+)$""")
+    private val sendStart = Regex(
+        """(?i)^(?:send\s+(?:an?\s+)?(?:e-?mail|mail)\s+(?:to\s+)?|e-?mail\s+|mail\s+)(\S+@\S+)(.*)$"""
+    )
+    private val replyStart = Regex(
+        """(?i)^(?:reply|answer)\s*(?:(?:to\s+)?(?:it|the\s+(?:newest\s+|latest\s+|last\s+)?(?:e-?mail|mail|message)))?\s*(?:saying|with|and say|:)\s*(.+)$"""
+    )
+    private val mailVerb = Regex(
+        """^(send|write|compose|draft|e-?mail|mail|reply|answer|mark|set|delete|remove|trash)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun emailCommand(text: String): Command.Email? {
+        val match = sendStart.find(plain(text)) ?: return null
+        val to = match.groupValues[1].trimEnd('.', ',', ';', ':')
+        var rest = match.groupValues[2].trim().trimStart(':', '-', ',').trim()
+        for (prefix in listOf("saying ", "about ", "with ", "that says ", "to say ", "and say ")) {
+            if (rest.startsWith(prefix, ignoreCase = true)) {
+                rest = rest.substring(prefix.length).trim()
+                break
+            }
+        }
+        if (!to.contains('@')) return null
+        return Command.Email(to, rest)
+    }
+
+    private fun replyCommand(text: String): Command.Reply? {
+        val match = replyStart.find(plain(text)) ?: return null
+        val body = match.groupValues[1].trim()
+        return if (body.isEmpty()) null else Command.Reply(body)
+    }
+
+    private fun markCommand(text: String): Command.MailMark? {
+        val line = plain(text)
+        markStart.find(line)?.let { match ->
+            val target = parseTarget(match.groupValues[2]) ?: return null
+            return Command.MailMark(match.groupValues[3].equals("read", true), target)
+        }
+        markOnly.find(line)?.let { match ->
+            return Command.MailMark(match.groupValues[2].equals("read", true), MailTarget.Latest)
+        }
+        return null
+    }
+
+    private fun deleteMailCommand(text: String): Command.MailDelete? {
+        val line = plain(text)
+        val match = deleteStart.find(line) ?: return null
+        val rest = match.groupValues[2].trim()
+        val lower = rest.lowercase()
+        val looksLikeMail = mailWords.containsMatchIn(line) ||
+            lower in setOf("it", "them", "this", "that") ||
+            lower.startsWith("latest") || lower.startsWith("the latest")
+        if (!looksLikeMail) return null
+        val target = parseTarget(rest) ?: return null
+        return Command.MailDelete(target)
+    }
+
+    private fun mailCommand(text: String): Command.Mail? {
+        val line = plain(text)
+        if (!mailWords.containsMatchIn(line)) return null
+        if (mailVerb.containsMatchIn(line)) return null
+        if (line.contains('@')) return null
+        val unread = Regex("""\b(unread|new)\b""", RegexOption.IGNORE_CASE).containsMatchIn(line)
+        return Command.Mail(unread)
+    }
+
+    /** "the second email", "email 3", "it", "all", "from Anna". */
+    fun parseTarget(text: String): MailTarget? {
+        var value = text.lowercase().trim().removeSuffix(".")
+        value = value.removePrefix("the ").removePrefix("email ").removePrefix("mail ")
+            .removePrefix("message ").trim()
+        value = value.removeSuffix(" emails").removeSuffix(" mails").removeSuffix(" messages")
+            .removeSuffix(" email").removeSuffix(" mail").removeSuffix(" message")
+            .removeSuffix(" one").trim()
+        if (value.isEmpty()) return null
+        if (value in setOf("it", "them", "this", "that", "last", "latest", "newest")) {
+            return MailTarget.Latest
+        }
+        if (value in setOf("all", "everything", "all of them", "them all", "every email")) {
+            return MailTarget.All
+        }
+        numberWord(value)?.let { return MailTarget.Index(it) }
+        Regex("""(?:number\s*|no\.?\s*|#\s*)?(\d{1,2})""").find(value)?.let {
+            return MailTarget.Index(it.groupValues[1].toInt())
+        }
+        if (value.startsWith("from ")) return MailTarget.Person(value.removePrefix("from ").trim())
+        if (value.startsWith("by ")) return MailTarget.Person(value.removePrefix("by ").trim())
+        return MailTarget.Person(value.removeSuffix("'s").trim())
+    }
+
+    private fun numberWord(value: String): Int? = mapOf(
+        "first" to 1, "1st" to 1,
+        "second" to 2, "2nd" to 2,
+        "third" to 3, "3rd" to 3,
+        "fourth" to 4, "4th" to 4,
+        "fifth" to 5, "5th" to 5,
+        "sixth" to 6, "6th" to 6,
+        "seventh" to 7, "7th" to 7,
+        "eighth" to 8, "8th" to 8,
+        "ninth" to 9, "9th" to 9,
+        "tenth" to 10, "10th" to 10
+    )[value]
 
     val all: List<CommandSpec> = listOf(
         CommandSpec(
@@ -204,6 +329,130 @@ object CommandSpecs {
                 }
             },
             fromArgs = { Command.Battery }
+        ),
+        CommandSpec(
+            id = "play",
+            title = "Play music",
+            detail = "Play a song or a mood in the music app.",
+            fields = listOf("query"),
+            examples = listOf("play Heat Waves", "play calm music"),
+            fromText = { text ->
+                val match = playStart.find(plain(text)) ?: return@CommandSpec null
+                var query = match.groupValues[2].trim().trimEnd('.', '!', '?').trim()
+                if (query.startsWith("the ", ignoreCase = true)) query = query.substring(4).trim()
+                if (query.isEmpty()) null else Command.Play(query)
+            },
+            fromArgs = { fields ->
+                val query = fields["query"]?.trim().orEmpty()
+                Command.Play(query.ifEmpty { "music" })
+            }
+        ),
+        CommandSpec(
+            id = "pause",
+            title = "Pause music",
+            detail = "Pause the music that is playing.",
+            fields = emptyList(),
+            examples = listOf("pause music"),
+            fromText = { text -> if (pauseWords.matches(plain(text))) Command.MusicPause else null },
+            fromArgs = { Command.MusicPause }
+        ),
+        CommandSpec(
+            id = "resume",
+            title = "Resume music",
+            detail = "Play the music again after a pause.",
+            fields = emptyList(),
+            examples = listOf("resume music"),
+            fromText = { text -> if (resumeWords.matches(plain(text))) Command.MusicResume else null },
+            fromArgs = { Command.MusicResume }
+        ),
+        CommandSpec(
+            id = "next",
+            title = "Next song",
+            detail = "Go to the next song.",
+            fields = emptyList(),
+            examples = listOf("next song"),
+            fromText = { text -> if (nextWords.matches(plain(text))) Command.MusicNext else null },
+            fromArgs = { Command.MusicNext }
+        ),
+        CommandSpec(
+            id = "previous",
+            title = "Previous song",
+            detail = "Go back to the song before this one.",
+            fields = emptyList(),
+            examples = listOf("previous song"),
+            fromText = { text -> if (previousWords.matches(plain(text))) Command.MusicPrevious else null },
+            fromArgs = { Command.MusicPrevious }
+        ),
+        CommandSpec(
+            id = "stop",
+            title = "Stop music",
+            detail = "Stop the music that is playing.",
+            fields = emptyList(),
+            examples = listOf("stop music"),
+            fromText = { text -> if (stopWords.matches(plain(text))) Command.MusicStop else null },
+            fromArgs = { Command.MusicStop }
+        ),
+        CommandSpec(
+            id = "email",
+            title = "Send an email",
+            detail = "Send a short email to an address. Gmail must be set in the Settings tab.",
+            fields = listOf("to", "text"),
+            examples = listOf("email anna@example.com saying I am late"),
+            fromText = { text -> emailCommand(text) },
+            fromArgs = { fields ->
+                val to = fields["to"]?.trim().orEmpty()
+                val text = fields["text"]?.trim().orEmpty()
+                if (to.contains('@') && text.isNotEmpty()) Command.Email(to, text) else null
+            }
+        ),
+        CommandSpec(
+            id = "reply",
+            title = "Reply to the newest email",
+            detail = "Send a short reply to the newest email in Gmail.",
+            fields = listOf("text"),
+            examples = listOf("reply saying I will come at 5"),
+            fromText = { text -> replyCommand(text) },
+            fromArgs = { fields ->
+                fields["text"]?.trim()?.takeIf { it.isNotEmpty() }?.let { Command.Reply(it) }
+            }
+        ),
+        CommandSpec(
+            id = "mail_mark",
+            title = "Mark email read or unread",
+            detail = "Mark one, some, or all emails as read or unread. Target can be all, latest, a number, or a name.",
+            fields = listOf("state", "target"),
+            examples = listOf("mark all emails as read"),
+            fromText = { text -> markCommand(text) },
+            fromArgs = { fields ->
+                val state = fields["state"]?.trim()?.lowercase()
+                if (state != "read" && state != "unread") return@CommandSpec null
+                val target = parseTarget(fields["target"]?.trim().orEmpty()) ?: MailTarget.Latest
+                Command.MailMark(state == "read", target)
+            }
+        ),
+        CommandSpec(
+            id = "mail_delete",
+            title = "Delete an email",
+            detail = "Move one or more emails to the Gmail trash. Read email first. Target can be all, latest, a number, or a name.",
+            fields = listOf("target"),
+            examples = listOf("delete the latest email"),
+            fromText = { text -> deleteMailCommand(text) },
+            fromArgs = { fields ->
+                val target = parseTarget(fields["target"]?.trim().orEmpty()) ?: return@CommandSpec null
+                Command.MailDelete(target)
+            }
+        ),
+        CommandSpec(
+            id = "mail",
+            title = "Read email",
+            detail = "Read the newest emails from Gmail. Say if you want only unread email.",
+            fields = listOf("unread"),
+            examples = listOf("check my email", "show unread emails"),
+            fromText = { text -> mailCommand(text) },
+            fromArgs = { fields ->
+                val unread = fields["unread"]?.trim()?.lowercase()
+                Command.Mail(unread == "true" || unread == "yes" || unread == "1" || unread == "unread")
+            }
         ),
         CommandSpec(
             id = "ask",
