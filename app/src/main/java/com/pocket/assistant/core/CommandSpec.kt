@@ -57,6 +57,17 @@ object CommandSpecs {
         RegexOption.IGNORE_CASE
     )
     private val playStart = Regex("""(?i)^(play|put on)\s+(.+)$""")
+    /** "from YouTube", "on Spotify" and other app names at the end of a play sentence. */
+    private val playAppSuffix = Regex(
+        """(?i)(?:\s|^)(?:on|from|in|using|via|with)\s+""" +
+            """(spotify|youtube\s*music|you\s*tube\s*music|yt\s*music|ytmusic|youtube|you\s*tube|""" +
+            """samsung\s*music|phone\s*music(?:\s*app)?|this\s+app|built-?in(?:\s+player)?)$"""
+    )
+    /** App words the model may give for "the default app". */
+    private val emptyAppWords = setOf(
+        "", "none", "any", "default", "auto", "null", "n/a",
+        "default app", "the default app", "any app", "music app"
+    )
     private val markStart = Regex("""(?i)^(mark|set)\s+(.+?)\s+(?:as\s+)?(read|unread)$""")
     private val markOnly = Regex("""(?i)^(mark|set)\s+(?:as\s+)?(read|unread)$""")
     private val deleteStart = Regex("""(?i)^(delete|remove|trash)\s+(.+)$""")
@@ -333,18 +344,32 @@ object CommandSpecs {
         CommandSpec(
             id = "play",
             title = "Play music",
-            detail = "Play a song or a mood in the music app.",
-            fields = listOf("query"),
-            examples = listOf("play Heat Waves", "play calm music"),
+            detail = "Play a song, a mood, or music in a music app. " +
+                "The app field is optional: it is the music app that the user names, " +
+                "for example Spotify, YouTube, YouTube Music, or Samsung Music. " +
+                "Leave app empty when the user did not name a music app.",
+            fields = listOf("query", "app"),
+            examples = listOf("play Heat Waves", "play calm music on YouTube Music", "play music from YouTube"),
             fromText = { text ->
                 val match = playStart.find(plain(text)) ?: return@CommandSpec null
                 var query = match.groupValues[2].trim().trimEnd('.', '!', '?').trim()
+                var app = ""
+                playAppSuffix.find(query)?.let { hit ->
+                    app = hit.groupValues[1].trim()
+                    query = query.removeRange(hit.range).trim()
+                }
                 if (query.startsWith("the ", ignoreCase = true)) query = query.substring(4).trim()
-                if (query.isEmpty()) null else Command.Play(query)
+                if (query.isEmpty()) query = "music"
+                Command.Play(query, app = app)
             },
             fromArgs = { fields ->
                 val query = fields["query"]?.trim().orEmpty()
-                Command.Play(query.ifEmpty { "music" })
+                val rawApp = fields["app"]?.trim().orEmpty()
+                if (rawApp.lowercase() in emptyAppWords) {
+                    Command.Play(query.ifEmpty { "music" })
+                } else {
+                    Command.Play(query.ifEmpty { "music" }, app = rawApp.take(40))
+                }
             }
         ),
         CommandSpec(
