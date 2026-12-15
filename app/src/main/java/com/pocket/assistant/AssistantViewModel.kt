@@ -1,7 +1,9 @@
 package com.pocket.assistant
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pocket.assistant.core.AppSettings
@@ -16,12 +18,17 @@ import com.pocket.assistant.core.MusicLauncher
 import com.pocket.assistant.core.NoteFile
 import com.pocket.assistant.core.NoteStore
 import com.pocket.assistant.core.RouterReply
+import com.pocket.assistant.hidden.HiddenPairingNotify
+import com.pocket.assistant.hidden.HiddenScreenBridge
+import com.trinadhthatakula.wadb.Wadb
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 
 class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -44,11 +51,23 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private val _settings = MutableStateFlow(AppSettings.load(app))
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
+    private val _hiddenStatus = MutableStateFlow("")
+    val hiddenStatus: StateFlow<String> = _hiddenStatus.asStateFlow()
+
+    private val _pairingPort = MutableStateFlow<Int?>(null)
+    val pairingPort: StateFlow<Int?> = _pairingPort.asStateFlow()
+
+    private val _hiddenBusy = MutableStateFlow(false)
+    val hiddenBusy: StateFlow<Boolean> = _hiddenBusy.asStateFlow()
+
+    private var pairingWatch: Closeable? = null
+
     val modelState: StateFlow<ModelState> = llm.state
 
     init {
         refreshNotes()
         autoLoadLastModel()
+        refreshHiddenState()
     }
 
     /** Loads the model that was loaded last time, so the user can ask at once. */
@@ -338,11 +357,186 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         addLog("Music app: $label.")
     }
 
+    // ---------- hidden screen (ADB) ----------
+
+    fun refreshHiddenState() {
+        if (_hiddenBusy.value) return
+        _hiddenStatus.value = when {
+            !HiddenScreenBridge.isSupported() -> "This needs Android 12 or newer."
+            HiddenScreenBridge.connected() -> "Connected. The hidden screen is ready."
+            HiddenScreenBridge.hasIdentity() -> "Paired. Tap Connect."
+            _pairingPort.value != null -> "Pairing dialog found. Type the 6-digit code."
+            pairingWatch != null -> "Waiting for the pairing dialog..."
+            else -> "Not paired. Tap Pair."
+        }
+    }
+
+    fun startPairing() {
+        val app = getApplication<Application>()
+        if (!HiddenScreenBridge.isSupported()) {
+            _hiddenStatus.value = "This needs Android 12 or newer."
+            return
+        }
+        stopPairingWatch()
+        _pairingPort.value = null
+        _hiddenStatus.value = "Waiting for the pairing dialog..."
+        try {
+            pairingWatch = Wadb.discoverPairingPort(
+                app,
+                onPortChanged = { port ->
+                    _pairingPort.value = port
+                    if (port != null) {
+                        HiddenScreenBridge.savePairingPort(app, port)
+                        HiddenPairingNotify.showPrompt(app, port)
+                        _hiddenStatus.value = "Pairing dialog found. Type the 6-digit code."
+                    } else {
+                        HiddenPairingNotify.clear(app)
+                    }
+                },
+                onError = {
+                    _hiddenStatus.value = "Could not watch for the pairing dialog. Turn on Wi-Fi and try again."
+                    stopPairingWatch()
+                }
+            )
+        } catch (e: Exception) {
+            _hiddenStatus.value = "Could not watch for the pairing dialog."
+        }
+        viewModelScope.launch {
+            delay(180_000)
+            if (pairingWatch != null && _pairingPort.value == null) {
+                stopPairingWatch()
+                _hiddenStatus.value = "The pairing watch timed out. Tap Pair again."
+            }
+        }
+        openDeveloperSettings(app)
+    }
+
+    fun sendPairingCode(code: String) {
+        val port = _pairingPort.value
+        if (port == null) {
+            addLog("Open the pairing dialog first: tap Pair.")
+            return
+        }
+        if (code.length != 6 || code.any { it !in '0'..'9' }) {
+            addLog("Type the 6 digits from the dialog.")
+            return
+        }
+        _hiddenBusy.value = true
+        _hiddenStatus.value = "Pairing..."
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { HiddenScreenBridge.pair(code, port) } }
+            _hiddenBusy.value = false
+            if (result.isSuccess) {
+                stopPairingWatch()
+                _hiddenStatus.value = "Paired. Tap Connect."
+                addLog("ADB paired.")
+            } else {
+                _hiddenStatus.value = "Pairing failed. Try again."
+                addLog("Pairing failed: ${result.exceptionOrNull()?.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun connectHidden() {
+        val app = getApplication<Application>()
+        if (!HiddenScreenBridge.isSupported()) {
+            _hiddenStatus.value = "This needs Android 12 or newer."
+            return
+        }
+        if (!HiddenScreenBridge.hasIdentity()) {
+            _hiddenStatus.value = "Pair first."
+            return
+        }
+        if (_hiddenBusy.value) return
+        _hiddenBusy.value = true
+        _hiddenStatus.value = "Connecting..."
+        viewModelScope.launch {
+            var error: String? = null
+            var ok = false
+            val saved = HiddenScreenBridge.savedPort(app)
+            if (saved > 0) {
+                val attempt = withContext(Dispatchers.IO) { runCatching { HiddenScreenBridge.connect(app, saved) } }
+                ok = attempt.isSuccess
+                if (!ok) error = attempt.exceptionOrNull()?.message
+            }
+            if (!ok) {
+                val found = HiddenScreenBridge.findConnectionPort(app, 6_000)
+                if (found != null) {
+                    val attempt = withContext(Dispatchers.IO) {
+                        runCatching { HiddenScreenBridge.connect(app, found) }
+                    }
+                    ok = attempt.isSuccess
+                    if (!ok) error = attempt.exceptionOrNull()?.message
+                } else if (error == null) {
+                    error = "no connection port"
+                }
+            }
+            _hiddenBusy.value = false
+            if (ok) {
+                _hiddenStatus.value = "Connected. The hidden screen is ready."
+                addLog("Hidden screen connected.")
+            } else {
+                _hiddenStatus.value = "Could not connect. Turn on Wireless debugging and try again."
+                addLog("Hidden screen connect failed: ${error ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun closeHiddenScreen() {
+        val app = getApplication<Application>()
+        if (_hiddenBusy.value) return
+        _hiddenBusy.value = true
+        viewModelScope.launch {
+            val closed = withContext(Dispatchers.IO) { HiddenScreenBridge.closeHiddenScreen(app) }
+            _hiddenBusy.value = false
+            addLog(if (closed) "Hidden screen closed." else "No hidden screen was open.")
+        }
+    }
+
+    fun forgetHiddenPairing() {
+        val app = getApplication<Application>()
+        stopPairingWatch()
+        _hiddenBusy.value = true
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { HiddenScreenBridge.forget(app) }
+            _hiddenBusy.value = false
+            _hiddenStatus.value = "Not paired. Tap Pair."
+            addLog("ADB pairing removed.")
+        }
+    }
+
+    fun setHiddenScreen(enabled: Boolean) {
+        updateSettings(_settings.value.copy(hiddenScreen = enabled))
+        addLog(if (enabled) "Hidden screen is on for Spotify." else "Hidden screen is off.")
+    }
+
+    private fun stopPairingWatch() {
+        val watch = pairingWatch
+        pairingWatch = null
+        if (watch != null) runCatching { watch.close() }
+        _pairingPort.value = null
+        HiddenPairingNotify.clear(getApplication())
+    }
+
+    private fun openDeveloperSettings(app: Application) {
+        try {
+            app.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            try {
+                app.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun addLog(line: String) {
         _log.value = (listOf(line) + _log.value).take(30)
     }
 
     override fun onCleared() {
+        stopPairingWatch()
         llm.close()
     }
 
