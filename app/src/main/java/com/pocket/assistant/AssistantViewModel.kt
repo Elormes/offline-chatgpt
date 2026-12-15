@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.pocket.assistant.core.AppFinder
 import com.pocket.assistant.core.AppSettings
 import com.pocket.assistant.core.Command
 import com.pocket.assistant.core.CommandParser
@@ -18,8 +19,11 @@ import com.pocket.assistant.core.MusicLauncher
 import com.pocket.assistant.core.NoteFile
 import com.pocket.assistant.core.NoteStore
 import com.pocket.assistant.core.RouterReply
+import com.pocket.assistant.core.ScreenTaskRunner
+import com.pocket.assistant.core.ScreenText
 import com.pocket.assistant.hidden.HiddenPairingNotify
 import com.pocket.assistant.hidden.HiddenScreenBridge
+import com.pocket.assistant.notifications.NotificationStore
 import com.trinadhthatakula.wadb.Wadb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -60,6 +64,12 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private val _hiddenBusy = MutableStateFlow(false)
     val hiddenBusy: StateFlow<Boolean> = _hiddenBusy.asStateFlow()
 
+    private val _tab = MutableStateFlow(0)
+    val tab: StateFlow<Int> = _tab.asStateFlow()
+
+    private val _notificationAccess = MutableStateFlow(false)
+    val notificationAccess: StateFlow<Boolean> = _notificationAccess.asStateFlow()
+
     private var pairingWatch: Closeable? = null
 
     val modelState: StateFlow<ModelState> = llm.state
@@ -68,6 +78,11 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         refreshNotes()
         autoLoadLastModel()
         refreshHiddenState()
+        refreshNotificationState()
+    }
+
+    fun selectTab(index: Int) {
+        _tab.value = index.coerceIn(0, 4)
     }
 
     /** Loads the model that was loaded last time, so the user can ask at once. */
@@ -112,7 +127,116 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             addLog("Note saved.")
             return
         }
+        if (command is Command.OpenTab) {
+            openTab(command.name)
+            return
+        }
+        if (command is Command.ScreenTask) {
+            runScreenTask(command)
+            return
+        }
+        if (command is Command.ScreenQuestion) {
+            answerScreenQuestion(command.question)
+            return
+        }
         runNow(command)
+    }
+
+    private fun openTab(name: String) {
+        val index = when (name.lowercase()) {
+            "notes" -> 1
+            "commands" -> 2
+            "model" -> 3
+            "settings" -> 4
+            else -> 0
+        }
+        _tab.value = index
+        if (name.lowercase() == "notes") addLog("Notes tab is open. Type the note and tap Save.")
+        else addLog("Opened the $name tab.")
+    }
+
+    /** Runs a multi-step task in an app on the hidden screen, with Gemma as the driver. */
+    private fun runScreenTask(command: Command.ScreenTask) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                if (llm.state.value !is ModelState.Ready) {
+                    addLog("Load a model first. Open the Model tab.")
+                    return@launch
+                }
+                if (!HiddenScreenBridge.connected()) {
+                    addLog("Connect the hidden screen in Settings first. It needs Wireless debugging.")
+                    return@launch
+                }
+                val app = getApplication<Application>()
+                val appName = command.app.trim()
+                val resolved: AppFinder.App
+                if (appName.isBlank()) {
+                    val music = MusicLauncher.resolve(app, _settings.value.musicApp)
+                    val pkg = AppFinder.installedPackage(app, music.packages)
+                    if (pkg == null) {
+                        addLog("The built-in player has no screen. Pick another music app in Settings.")
+                        return@launch
+                    }
+                    resolved = AppFinder.App(music.label, pkg)
+                } else {
+                    val found = AppFinder.find(app, appName)
+                    if (found == null) {
+                        addLog("I could not find $appName on this phone.")
+                        return@launch
+                    }
+                    resolved = found
+                }
+                val taskRunner = ScreenTaskRunner(app)
+                val result = taskRunner.run(resolved.label, resolved.packageName, command.task) { prompt ->
+                    llm.answer(prompt, SCREEN_AGENT_SYSTEM, temperature = 0.1)
+                }
+                addLog(result)
+            } catch (e: Exception) {
+                addLog("Screen task failed: ${e.message ?: "unknown error"}")
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    /** Reads the other app on the phone screen and asks Gemma about its text. */
+    private fun answerScreenQuestion(question: String) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                if (!HiddenScreenBridge.connected()) {
+                    addLog("Connect the hidden screen in Settings first. It needs Wireless debugging.")
+                    return@launch
+                }
+                val app = getApplication<Application>()
+                val nodes = withContext(Dispatchers.IO) { HiddenScreenBridge.mainScreenNodes(app) }
+                if (nodes == null) {
+                    addLog("I could not read the screen.")
+                    return@launch
+                }
+                val screenText = ScreenText.from(nodes)
+                if (screenText.isBlank()) {
+                    addLog("I see no other app on the screen. Put the other app beside this app in split screen, then try again.")
+                    return@launch
+                }
+                if (llm.state.value !is ModelState.Ready) {
+                    addLog("Load a model first. Open the Model tab.")
+                    return@launch
+                }
+                val system = "You are my private phone assistant. Read the screen text and answer in one to three short sentences. " +
+                    "Use simple English. If the answer is not in the text, say that you do not see it."
+                val prompt = "Screen text:\n$screenText\n\nQuestion: $question"
+                _answer.value = llm.answer(prompt, system)
+                addLog("Answered.")
+            } catch (e: Exception) {
+                addLog("Screen read failed: ${e.message ?: "unknown error"}")
+            } finally {
+                _busy.value = false
+            }
+        }
     }
 
     private fun runNow(command: Command) {
@@ -254,6 +378,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("- If the user does not name a music app, leave the app field out.")
             appendLine("- Example: \"play music from YouTube\" gives {\"id\":\"play\",\"query\":\"music\",\"app\":\"YouTube\"}.")
             appendLine("- If no command fits, use {\"id\":\"none\"}.")
+            appendLine("- Use screen_task only for a multi-step task inside an app that no other command can do.")
+            appendLine("- Use read_screen when the user asks what is on the screen or asks to summarize the page.")
+            appendLine("- Use notifications to read notifications or messages. Use reply_message for 'reply to NAME: text'.")
+            appendLine("- Use toggle for Wi-Fi, Bluetooth, Airplane mode, Do Not Disturb, and rotation. Use volume for volume up, down, mute, and unmute.")
             appendLine("- Example: {\"id\":\"alarm\",\"hour\":6,\"minute\":30}")
             appendLine("Sentence: \"$text\"")
             append("JSON:")
@@ -360,6 +488,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- hidden screen (ADB) ----------
 
     fun refreshHiddenState() {
+        refreshNotificationState()
         if (_hiddenBusy.value) return
         _hiddenStatus.value = when {
             !HiddenScreenBridge.isSupported() -> "This needs Android 12 or newer."
@@ -507,7 +636,25 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setHiddenScreen(enabled: Boolean) {
         updateSettings(_settings.value.copy(hiddenScreen = enabled))
-        addLog(if (enabled) "Hidden screen is on for Spotify." else "Hidden screen is off.")
+        addLog(if (enabled) "Hidden screen is on for music and app tasks." else "Hidden screen is off.")
+    }
+
+    fun refreshNotificationState() {
+        _notificationAccess.value = NotificationStore.hasAccess(getApplication())
+    }
+
+    fun openNotificationAccess() {
+        val app = getApplication<Application>()
+        try {
+            app.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            try {
+                app.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun stopPairingWatch() {
@@ -548,5 +695,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
         const val MUSIC_SYSTEM =
             "You pick one song for a music app. Answer with one JSON object only. No other words."
+
+        const val SCREEN_AGENT_SYSTEM =
+            "You control the screen of a phone app for the user. Pick one small action at a time. " +
+                "Answer with one JSON object only. No other words."
     }
 }
