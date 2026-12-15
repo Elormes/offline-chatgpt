@@ -12,8 +12,8 @@ android {
         applicationId = "com.pocket.assistant"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "2.1"
+        versionCode = 4
+        versionName = "2.2"
         // The phone is arm64. One ABI keeps the APK and the build small.
         // Build with -PallAbis to add x86_64 for an emulator test.
         ndk {
@@ -72,7 +72,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // On-device model runtime (Gemma 4 E2B and friends, CPU or GPU).
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
+    // 0.20.1 can read the external weights in the Gemma 4 E2B file.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
+    // The LiteRT library asks for a very old fragment. This newer one keeps lint happy.
+    implementation("androidx.fragment:fragment:1.8.9")
 
     testImplementation("junit:junit:4.13.2")
     // Android ships org.json. This copy lets the unit tests read it on the JVM.
