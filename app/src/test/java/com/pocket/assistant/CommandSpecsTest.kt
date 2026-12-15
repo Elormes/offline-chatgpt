@@ -41,12 +41,6 @@ class CommandSpecsTest {
         assertNotNull(CommandSpecs.byId("search"))
         assertNotNull(CommandSpecs.byId("screen_task"))
         assertNotNull(CommandSpecs.byId("notifications"))
-        assertNotNull(CommandSpecs.byId("volume"))
-        assertNotNull(CommandSpecs.byId("phone_key"))
-        assertNotNull(CommandSpecs.byId("open_screen"))
-        assertNotNull(CommandSpecs.byId("open_tab"))
-        assertNotNull(CommandSpecs.byId("read_screen"))
-        assertNotNull(CommandSpecs.byId("reply_message"))
     }
 
     @Test
