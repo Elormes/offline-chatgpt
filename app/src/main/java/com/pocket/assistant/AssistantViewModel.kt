@@ -23,16 +23,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class Pending(val command: Command, val description: String)
-
 class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     private val notes = NoteStore(app)
     private val runner = CommandRunner(app, notes)
     val llm = Llm(app)
-
-    private val _pending = MutableStateFlow<Pending?>(null)
-    val pending: StateFlow<Pending?> = _pending.asStateFlow()
 
     private val _answer = MutableStateFlow("")
     val answer: StateFlow<String> = _answer.asStateFlow()
@@ -71,9 +66,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * With a model loaded, the model reads the meaning of every sentence,
-     * even a short one, and picks the command from the table. When the model
-     * is sure, the command runs (risky ones ask for one tap first). When the
-     * model is not sure, the app asks the user to confirm or say it again.
+     * even a short one, and picks the command from the table. The app runs
+     * that command at once, with no pop-up.
      *
      * With no model loaded, the keyword table still works for simple words.
      */
@@ -91,28 +85,15 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         handleQuestion(text)
     }
 
-    /** Runs simple commands at once. Others wait for the user to confirm. */
+    /** Runs the command at once. There is no pop-up to confirm it. */
     private fun handleCommand(command: Command) {
-        when {
-            command is Command.Note -> {
-                notes.add(command.text)
-                refreshNotes()
-                addLog("Note saved.")
-            }
-            isImmediate(command) -> runNow(command)
-            else -> _pending.value = Pending(command, runner.describe(command))
+        if (command is Command.Note) {
+            notes.add(command.text)
+            refreshNotes()
+            addLog("Note saved.")
+            return
         }
-    }
-
-    private fun isImmediate(command: Command): Boolean = when (command) {
-        Command.Battery,
-        Command.MusicPause,
-        Command.MusicResume,
-        Command.MusicNext,
-        Command.MusicPrevious,
-        Command.MusicStop,
-        is Command.Mail -> true
-        else -> false
+        runNow(command)
     }
 
     private fun runNow(command: Command) {
@@ -120,16 +101,6 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             val line = withContext(Dispatchers.IO) { runner.run(command) }
             addLog(line)
         }
-    }
-
-    fun confirm() {
-        val item = _pending.value ?: return
-        _pending.value = null
-        runNow(item.command)
-    }
-
-    fun cancel() {
-        _pending.value = null
     }
 
     fun ask(question: String) {
@@ -148,8 +119,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             _answer.value = ""
             try {
                 when (val routed = routeWithGemma(text)) {
-                    is Routed.Pick -> handleRouted(routed.command, routed.confidence)
-                    is Routed.Unclear -> fallbackToKeywords(text)
+                    is Routed.Pick -> handleRouted(routed.command)
+                    Routed.Unclear -> fallbackToKeywords(text)
                     Routed.Broken -> fallbackToKeywords(text)
                 }
             } catch (e: Exception) {
@@ -160,32 +131,15 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** What the model picked, and how sure it is about it. */
+    /** What the model picked. */
     private sealed interface Routed {
-        data class Pick(val command: Command, val confidence: Double) : Routed
-        data class Unclear(val confidence: Double) : Routed
+        data class Pick(val command: Command) : Routed
+        data object Unclear : Routed
         data object Broken : Routed
     }
 
-    /**
-     * A low score means a guess. Then the app does not act at once: it shows
-     * the guess and waits for a tap on "Do it", or for the user to say it
-     * again with other words. Questions with a low score get a short "say it
-     * again" note instead of an answer.
-     */
-    private suspend fun handleRouted(command: Command, confidence: Double) {
-        if (confidence <= LOW_CONFIDENCE) {
-            if (command is Command.Ask) {
-                _answer.value = "I am not sure what you want. Please say it again with more words."
-            } else {
-                _pending.value = Pending(
-                    command,
-                    "I am not sure what you want (${percent(confidence)}% chance). " +
-                        "Do you mean: ${runner.describe(command)}"
-                )
-            }
-            return
-        }
+    /** The model picked a command. The app does it at once. */
+    private suspend fun handleRouted(command: Command) {
         if (command is Command.Ask) {
             answerQuestion(command.question)
             return
@@ -257,7 +211,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         addLog("Answered.")
     }
 
-    /** Asks Gemma what the user wants, which fields fit, and how sure it is. */
+    /** Asks Gemma what the user wants and which fields fit. */
     private suspend fun routeWithGemma(text: String): Routed {
         val prompt = buildString {
             appendLine("You pick one phone command for the user's sentence. The user may use any words.")
@@ -273,24 +227,20 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("Rules:")
             appendLine("- Answer with one JSON object only. No other words.")
             appendLine("- Use only the ids from the list.")
-            appendLine("- confidence is a number from 0 to 1: how sure you are that this is the right command.")
-            appendLine("- Use 0.9 when the meaning is clear. Use 0.2 or less when you guess.")
-            appendLine("- If no command fits, use {\"id\":\"none\",\"confidence\":0}.")
-            appendLine("- Example: {\"id\":\"alarm\",\"hour\":6,\"minute\":30,\"confidence\":0.95}")
+            appendLine("- Pick the command that best fits what the user wants to do.")
+            appendLine("- If no command fits, use {\"id\":\"none\"}.")
+            appendLine("- Example: {\"id\":\"alarm\",\"hour\":6,\"minute\":30}")
             appendLine("Sentence: \"$text\"")
             append("JSON:")
         }
         val raw = llm.answer(prompt, ROUTER_SYSTEM, temperature = 0.1)
         val fields = RouterReply.parse(raw) ?: return Routed.Broken
         val id = fields["id"]?.trim()?.lowercase().orEmpty()
-        val confidence = RouterReply.confidence(fields)
-        if (id.isEmpty() || id == "none") return Routed.Unclear(confidence)
-        val spec = CommandSpecs.byId(id) ?: return Routed.Unclear(confidence)
-        val command = spec.fromArgs(fields) ?: return Routed.Unclear(confidence)
-        return Routed.Pick(command, confidence)
+        if (id.isEmpty() || id == "none") return Routed.Unclear
+        val spec = CommandSpecs.byId(id) ?: return Routed.Unclear
+        val command = spec.fromArgs(fields) ?: return Routed.Unclear
+        return Routed.Pick(command)
     }
-
-    private fun percent(value: Double): Int = (value * 100).toInt().coerceIn(0, 100)
 
     fun clearAnswer() {
         _answer.value = ""
@@ -391,9 +341,6 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
-        /** At or below this, the model is guessing. The app asks first. */
-        const val LOW_CONFIDENCE = 0.2
-
         const val ROUTER_SYSTEM =
             "You are the intent router of a phone assistant. " +
                 "Read the sentence, find what the user wants, and answer with one JSON object only. " +
