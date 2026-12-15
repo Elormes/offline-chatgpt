@@ -3,6 +3,9 @@ package com.pocket.assistant
 import com.pocket.assistant.core.Command
 import com.pocket.assistant.core.CommandSpecs
 import com.pocket.assistant.core.MailTarget
+import com.pocket.assistant.core.PhoneKey
+import com.pocket.assistant.core.ToggleKind
+import com.pocket.assistant.core.VolumeAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -19,7 +22,9 @@ class CommandSpecsTest {
                 listOf(
                     "call", "message", "alarm", "timer", "event", "note", "open",
                     "torch", "battery", "play", "pause", "resume", "next", "previous",
-                    "stop", "email", "reply", "mail_mark", "mail_delete", "mail", "ask"
+                    "stop", "email", "reply", "mail_mark", "mail_delete", "mail", "ask",
+                    "notifications", "reply_message", "screen_task", "read_screen",
+                    "open_tab", "open_screen", "search", "toggle", "volume", "phone_key"
                 )
             )
         )
@@ -32,6 +37,16 @@ class CommandSpecsTest {
         assertNotNull(CommandSpecs.byId("ask"))
         assertNotNull(CommandSpecs.byId("play"))
         assertNotNull(CommandSpecs.byId("mail"))
+        assertNotNull(CommandSpecs.byId("toggle"))
+        assertNotNull(CommandSpecs.byId("search"))
+        assertNotNull(CommandSpecs.byId("screen_task"))
+        assertNotNull(CommandSpecs.byId("notifications"))
+        assertNotNull(CommandSpecs.byId("volume"))
+        assertNotNull(CommandSpecs.byId("phone_key"))
+        assertNotNull(CommandSpecs.byId("open_screen"))
+        assertNotNull(CommandSpecs.byId("open_tab"))
+        assertNotNull(CommandSpecs.byId("read_screen"))
+        assertNotNull(CommandSpecs.byId("reply_message"))
     }
 
     @Test
@@ -83,5 +98,50 @@ class CommandSpecsTest {
             mapOf("to" to "anna@example.com", "text" to "I am late")
         )
         assertEquals(Command.Email("anna@example.com", "I am late"), command)
+    }
+
+    @Test
+    fun modelFieldsBuildNewCommands() {
+        assertEquals(
+            Command.Volume(VolumeAction.UP),
+            CommandSpecs.byId("volume")!!.fromArgs(mapOf("action" to "up"))
+        )
+        assertEquals(
+            Command.PhoneKeyAction(PhoneKey.SCREENSHOT),
+            CommandSpecs.byId("phone_key")!!.fromArgs(mapOf("action" to "screenshot"))
+        )
+        assertEquals(
+            Command.Toggle(ToggleKind.ROTATION, false),
+            CommandSpecs.byId("toggle")!!.fromArgs(mapOf("kind" to "rotation", "on" to "false"))
+        )
+        assertEquals(
+            Command.OpenScreen("wifi"),
+            CommandSpecs.byId("open_screen")!!.fromArgs(mapOf("target" to "wifi"))
+        )
+        assertEquals(
+            Command.Search("Maps", "coffee"),
+            CommandSpecs.byId("search")!!.fromArgs(mapOf("app" to "Maps", "query" to "coffee"))
+        )
+        assertEquals(
+            Command.ScreenTask("WhatsApp", "Send hi to Ana"),
+            CommandSpecs.byId("screen_task")!!.fromArgs(
+                mapOf("app" to "WhatsApp", "task" to "Send hi to Ana")
+            )
+        )
+        assertEquals(
+            Command.NotificationReply("Ana", "on my way"),
+            CommandSpecs.byId("reply_message")!!.fromArgs(
+                mapOf("target" to "Ana", "text" to "on my way")
+            )
+        )
+        assertEquals(
+            Command.Notifications,
+            CommandSpecs.byId("notifications")!!.fromArgs(emptyMap())
+        )
+        assertTrue(CommandSpecs.byId("read_screen")!!.fromArgs(emptyMap()) is Command.ScreenQuestion)
+        assertEquals(
+            Command.OpenTab("model"),
+            CommandSpecs.byId("open_tab")!!.fromArgs(mapOf("name" to "models"))
+        )
     }
 }
