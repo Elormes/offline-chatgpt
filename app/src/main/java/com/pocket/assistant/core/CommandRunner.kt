@@ -43,7 +43,7 @@ class CommandRunner(
         is Command.OpenApp -> "Open ${command.name}?"
         is Command.Torch -> if (command.on) "Turn on the flashlight?" else "Turn off the flashlight?"
         Command.Battery -> "Check the battery?"
-        is Command.Play -> if (command.query.isBlank()) "Play music?" else "Play \"${command.query}\"?"
+        is Command.Play -> describePlay(command)
         Command.MusicPause -> "Pause the music?"
         Command.MusicResume -> "Play the music again?"
         Command.MusicNext -> "Go to the next song?"
@@ -82,7 +82,7 @@ class CommandRunner(
             is Command.OpenApp -> openApp(command.name)
             is Command.Torch -> torch(command.on)
             Command.Battery -> battery()
-            is Command.Play -> playMusic(command.query)
+            is Command.Play -> playMusic(command)
             Command.MusicPause -> musicKey(KeyEvent.KEYCODE_MEDIA_PAUSE, "Paused.")
             Command.MusicResume -> musicKey(KeyEvent.KEYCODE_MEDIA_PLAY, "Playing.")
             Command.MusicNext -> musicKey(KeyEvent.KEYCODE_MEDIA_NEXT, "Next song.")
@@ -223,20 +223,38 @@ class CommandRunner(
 
     // ---------- music ----------
 
-    private fun playMusic(query: String): String {
-        val app = MusicLauncher.resolve(context, settings.musicApp)
-        if (app.key == "this") return playLocal(query)
-        val pick = SongPicker.pick(query)
-        val title = if (pick.song != null) {
-            pick.title
-        } else {
-            query.trim().replaceFirstChar { it.uppercase() }.ifBlank { "music" }
+    private fun describePlay(command: Command.Play): String {
+        if (command.title.isNotBlank()) {
+            val by = if (command.artist.isNotBlank()) " by ${command.artist}" else ""
+            return "Play \"${command.title}\"$by?"
         }
-        val artist = pick.artist
+        return if (command.query.isBlank()) "Play music?" else "Play \"${command.query}\"?"
+    }
+
+    private fun playMusic(command: Command.Play): String {
+        val app = MusicLauncher.resolve(context, settings.musicApp)
+        if (app.key == "this") return playLocal(command)
+        val pick = SongPicker.pick(command.query)
+        val title: String
+        val artist: String
+        if (command.title.isNotBlank()) {
+            title = command.title
+            artist = command.artist
+        } else {
+            title = if (pick.song != null) {
+                pick.title
+            } else {
+                command.query.trim().replaceFirstChar { it.uppercase() }.ifBlank { "music" }
+            }
+            artist = pick.artist
+        }
         if (!MusicLauncher.play(context, app, title, artist)) {
             return "${app.label} did not open. Pick another music app in Settings."
         }
         return when {
+            command.title.isNotBlank() && artist.isNotBlank() ->
+                "Playing \"$title\" by $artist on ${app.label}."
+            command.title.isNotBlank() -> "Playing \"$title\" on ${app.label}."
             pick.song != null && pick.mood != null ->
                 "Here is a ${pick.mood} song: $title by $artist."
             pick.song != null -> "Playing $title by $artist on ${app.label}."
@@ -244,15 +262,24 @@ class CommandRunner(
         }
     }
 
-    private fun playLocal(query: String): String {
+    private fun playLocal(command: Command.Play): String {
         if (!MusicPlayer.hasPermission(context)) {
             return "Allow music access for the app, then try again."
         }
         val all = MusicPlayer.tracks(context)
         if (all.isEmpty()) return "I found no music on this phone."
-        var songs = if (SongPicker.isAnyMusic(query)) all else SongPicker.match(all, query)
-        if (songs.isEmpty()) return "I found no song for \"$query\"."
-        if (!SongPicker.isAnyMusic(query)) songs = songs.take(1)
+        val words = if (command.title.isNotBlank()) {
+            listOf(command.title, command.artist).filter { it.isNotBlank() }.joinToString(" ")
+        } else {
+            command.query
+        }
+        val any = SongPicker.isAnyMusic(command.query) && command.title.isBlank()
+        var songs = if (any) all else SongPicker.match(all, words)
+        if (songs.isEmpty() && !any && words != command.query) {
+            songs = SongPicker.match(all, command.query)
+        }
+        if (songs.isEmpty()) return "I found no song for \"$words\"."
+        if (!any) songs = songs.take(1)
         if (!MusicPlayer.play(context, songs, 0)) return "The phone cannot play that file."
         val track = MusicPlayer.current
         return if (track != null) "Playing ${track.label}." else "Playing."

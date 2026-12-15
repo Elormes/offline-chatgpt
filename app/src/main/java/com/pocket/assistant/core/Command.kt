@@ -22,7 +22,7 @@ sealed interface Command {
     data object Battery : Command
 
     // Music
-    data class Play(val query: String) : Command
+    data class Play(val query: String, val title: String = "", val artist: String = "") : Command
     data object MusicPause : Command
     data object MusicResume : Command
     data object MusicNext : Command
