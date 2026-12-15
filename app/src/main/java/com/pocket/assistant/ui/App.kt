@@ -55,7 +55,7 @@ fun AssistantApp(
     vm: AssistantViewModel,
     onStartSpeech: ((String) -> Unit) -> Unit
 ) {
-    var tab by remember { mutableIntStateOf(0) }
+    val tab by vm.tab.collectAsStateWithLifecycle()
     val modelState by vm.modelState.collectAsStateWithLifecycle()
 
     MaterialTheme {
@@ -73,11 +73,11 @@ fun AssistantApp(
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    TabButton("Assistant", tab == 0) { tab = 0 }
-                    TabButton("Notes", tab == 1) { tab = 1 }
-                    TabButton("Commands", tab == 2) { tab = 2 }
-                    TabButton("Model", tab == 3) { tab = 3 }
-                    TabButton("Settings", tab == 4) { tab = 4 }
+                    TabButton("Assistant", tab == 0) { vm.selectTab(0) }
+                    TabButton("Notes", tab == 1) { vm.selectTab(1) }
+                    TabButton("Commands", tab == 2) { vm.selectTab(2) }
+                    TabButton("Model", tab == 3) { vm.selectTab(3) }
+                    TabButton("Settings", tab == 4) { vm.selectTab(4) }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 when (tab) {
@@ -470,7 +470,33 @@ private fun SettingsTab(vm: AssistantViewModel) {
                 }
             }
         }
+        item { NotificationsCard(vm) }
         item { HiddenScreenCard(vm) }
+    }
+}
+
+@Composable
+private fun NotificationsCard(vm: AssistantViewModel) {
+    val allowed by vm.notificationAccess.collectAsStateWithLifecycle()
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("Notifications", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "Read your notifications and reply to them from the assistant. " +
+                    "Turn on Notification access for Pocket Assistant on the next screen.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                if (allowed) "Allowed." else "Not allowed.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(onClick = { vm.openNotificationAccess() }) {
+                Text("Allow notification access")
+            }
+        }
     }
 }
 
@@ -488,8 +514,10 @@ private fun HiddenScreenCard(vm: AssistantViewModel) {
             Text("Hidden screen", style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                "Play Spotify on a hidden screen. Spotify does not show on your phone screen. " +
-                    "It uses the phone's own ADB through Wireless debugging. " +
+                "Play music and do app tasks on a hidden screen. The app does not show on your phone screen. " +
+                    "It also reads the screen, reads notifications, finds search results, types, sends messages, " +
+                    "presses keys, switches Wi-Fi, Bluetooth, Airplane mode, Do Not Disturb and rotation, and takes screenshots. " +
+                    "This uses the phone's own ADB through Wireless debugging. " +
                     "Turn Wireless debugging off when you finish.",
                 style = MaterialTheme.typography.bodySmall
             )
@@ -549,7 +577,7 @@ private fun HiddenScreenCard(vm: AssistantViewModel) {
                     enabled = supported
                 )
                 Text(
-                    "Use the hidden screen for Spotify",
+                    "Use the hidden screen for music and app tasks",
                     modifier = Modifier.padding(start = 8.dp),
                     style = MaterialTheme.typography.bodyMedium
                 )
