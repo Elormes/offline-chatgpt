@@ -33,4 +33,25 @@ class RouterReplyTest {
         assertNull(RouterReply.parse("I cannot do that."))
         assertNull(RouterReply.parse("{not json"))
     }
+
+    @Test
+    fun confidenceNumbers() {
+        assertEquals(0.9, RouterReply.confidence(mapOf("confidence" to "0.9")), 0.001)
+        assertEquals(0.8, RouterReply.confidence(mapOf("confidence" to "80")), 0.001)
+        assertEquals(0.2, RouterReply.confidence(mapOf("confidence" to "20%")), 0.001)
+        assertEquals(1.0, RouterReply.confidence(mapOf("confidence" to "1")), 0.001)
+    }
+
+    @Test
+    fun confidenceWords() {
+        assertEquals(0.85, RouterReply.confidence(mapOf("confidence" to "high")), 0.001)
+        assertEquals(0.2, RouterReply.confidence(mapOf("confidence" to "low")), 0.001)
+        assertEquals(0.2, RouterReply.confidence(mapOf("confidence" to "unsure")), 0.001)
+    }
+
+    @Test
+    fun missingConfidenceIsMedium() {
+        assertEquals(RouterReply.DEFAULT_CONFIDENCE, RouterReply.confidence(emptyMap()), 0.001)
+        assertEquals(RouterReply.DEFAULT_CONFIDENCE, RouterReply.confidence(mapOf("confidence" to "?")), 0.001)
+    }
 }

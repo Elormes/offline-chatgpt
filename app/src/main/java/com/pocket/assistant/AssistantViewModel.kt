@@ -70,12 +70,19 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     fun partMb(option: Llm.Option) = llm.partMb(option)
 
     /**
-     * The keyword table runs first and costs nothing. If nothing matches and
-     * a model is loaded, Gemma picks a command from the same table. If Gemma
-     * finds no command, the sentence is answered as a question.
+     * With a model loaded, the model reads the meaning of every sentence,
+     * even a short one, and picks the command from the table. When the model
+     * is sure, the command runs (risky ones ask for one tap first). When the
+     * model is not sure, the app asks the user to confirm or say it again.
+     *
+     * With no model loaded, the keyword table still works for simple words.
      */
     fun submit(text: String) {
         if (text.isBlank()) return
+        if (llm.state.value is ModelState.Ready) {
+            handleQuestion(text)
+            return
+        }
         val direct = CommandParser.parse(text)
         if (direct !is Command.Ask) {
             handleCommand(direct)
@@ -140,26 +147,11 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             _busy.value = true
             _answer.value = ""
             try {
-                // A sentence with a question mark is a question, not a command.
-                if (!text.trim().endsWith("?")) {
-                    val command = routeWithGemma(text)
-                    if (command != null) {
-                        handleCommand(command)
-                        return@launch
-                    }
+                when (val routed = routeWithGemma(text)) {
+                    is Routed.Pick -> handleRouted(routed.command, routed.confidence)
+                    is Routed.Unclear -> fallbackToKeywords(text)
+                    Routed.Broken -> fallbackToKeywords(text)
                 }
-                val hits = notes.search(text, 3)
-                val contextText = hits.joinToString("\n\n") { "[${it.file}]\n${it.text}" }
-                val system = "You are my private phone assistant. " +
-                    "Answer in one to three short sentences. Use simple English. " +
-                    "If the notes do not contain the answer, say that you do not know."
-                val prompt = if (contextText.isBlank()) {
-                    text
-                } else {
-                    "My notes:\n$contextText\n\nQuestion: $text"
-                }
-                _answer.value = llm.answer(prompt, system)
-                addLog("Answered.")
             } catch (e: Exception) {
                 _answer.value = "Error: ${e.message}"
             } finally {
@@ -168,28 +160,103 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Asks Gemma to pick one command from the table and fill its fields. */
-    private suspend fun routeWithGemma(text: String): Command? {
+    /** What the model picked, and how sure it is about it. */
+    private sealed interface Routed {
+        data class Pick(val command: Command, val confidence: Double) : Routed
+        data class Unclear(val confidence: Double) : Routed
+        data object Broken : Routed
+    }
+
+    /**
+     * A low score means a guess. Then the app does not act at once: it shows
+     * the guess and waits for a tap on "Do it", or for the user to say it
+     * again with other words. Questions with a low score get a short "say it
+     * again" note instead of an answer.
+     */
+    private suspend fun handleRouted(command: Command, confidence: Double) {
+        if (confidence <= LOW_CONFIDENCE) {
+            if (command is Command.Ask) {
+                _answer.value = "I am not sure what you want. Please say it again with more words."
+            } else {
+                _pending.value = Pending(
+                    command,
+                    "I am not sure what you want (${percent(confidence)}% chance). " +
+                        "Do you mean: ${runner.describe(command)}"
+                )
+            }
+            return
+        }
+        if (command is Command.Ask) {
+            answerQuestion(command.question)
+            return
+        }
+        handleCommand(command)
+    }
+
+    /** The model gave no usable command. Simple key words still work. */
+    private suspend fun fallbackToKeywords(text: String) {
+        val direct = CommandParser.parse(text)
+        if (direct !is Command.Ask) {
+            handleCommand(direct)
+            return
+        }
+        answerQuestion(text)
+    }
+
+    /** Answers a question with Gemma, with the best notes as context. */
+    private suspend fun answerQuestion(question: String) {
+        if (question.isBlank()) {
+            _answer.value = "I am not sure what you want. Please say it again with more words."
+            return
+        }
+        val hits = notes.search(question, 3)
+        val contextText = hits.joinToString("\n\n") { "[${it.file}]\n${it.text}" }
+        val system = "You are my private phone assistant. " +
+            "Answer in one to three short sentences. Use simple English. " +
+            "If the notes do not contain the answer, say that you do not know."
+        val prompt = if (contextText.isBlank()) {
+            question
+        } else {
+            "My notes:\n$contextText\n\nQuestion: $question"
+        }
+        _answer.value = llm.answer(prompt, system)
+        addLog("Answered.")
+    }
+
+    /** Asks Gemma what the user wants, which fields fit, and how sure it is. */
+    private suspend fun routeWithGemma(text: String): Routed {
         val prompt = buildString {
+            appendLine("You pick one phone command for the user's sentence. The user may use any words.")
+            appendLine("Think about what the user wants to do, not the exact words.")
             appendLine("Commands:")
             for (spec in CommandSpecs.all) {
-                if (spec.id == ASK_ID) continue
                 val fields = if (spec.fields.isEmpty()) "" else " Fields: ${spec.fields.joinToString(", ")}."
                 appendLine(
                     "- ${spec.id}: ${spec.detail}$fields " +
                         "Example: ${spec.examples.firstOrNull().orEmpty()}"
                 )
             }
-            appendLine("If no command fits, use {\"id\":\"none\"}.")
+            appendLine("Rules:")
+            appendLine("- Answer with one JSON object only. No other words.")
+            appendLine("- Use only the ids from the list.")
+            appendLine("- confidence is a number from 0 to 1: how sure you are that this is the right command.")
+            appendLine("- Use 0.9 when the meaning is clear. Use 0.2 or less when you guess.")
+            appendLine("- If no command fits, use {\"id\":\"none\",\"confidence\":0}.")
+            appendLine("- Example: {\"id\":\"alarm\",\"hour\":6,\"minute\":30,\"confidence\":0.95}")
             appendLine("Sentence: \"$text\"")
             append("JSON:")
         }
         val raw = llm.answer(prompt, ROUTER_SYSTEM, temperature = 0.1)
-        val fields = RouterReply.parse(raw) ?: return null
-        val id = fields["id"]?.lowercase() ?: return null
-        if (id == "none") return null
-        return CommandSpecs.byId(id)?.fromArgs(fields)
+        val fields = RouterReply.parse(raw) ?: return Routed.Broken
+        val id = fields["id"]?.trim()?.lowercase().orEmpty()
+        val confidence = RouterReply.confidence(fields)
+        if (id.isEmpty() || id == "none") return Routed.Unclear(confidence)
+        val spec = CommandSpecs.byId(id) ?: return Routed.Unclear(confidence)
+        val command = spec.fromArgs(fields) ?: return Routed.Unclear(confidence)
+        return Routed.Pick(command, confidence)
     }
+
+    private fun percent(value: Double): Int = (value * 100).toInt().coerceIn(0, 100)
 
     fun clearAnswer() {
         _answer.value = ""
@@ -290,9 +357,12 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
-        const val ASK_ID = "ask"
+        /** At or below this, the model is guessing. The app asks first. */
+        const val LOW_CONFIDENCE = 0.2
+
         const val ROUTER_SYSTEM =
-            "You turn one phone command into JSON. Use only the ids from the list. " +
-                "Answer with JSON only. No other words."
+            "You are the intent router of a phone assistant. " +
+                "Read the sentence, find what the user wants, and answer with one JSON object only. " +
+                "No other words."
     }
 }
