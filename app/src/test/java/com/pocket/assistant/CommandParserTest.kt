@@ -50,4 +50,43 @@ class CommandParserTest {
     fun plainQuestionGoesToModel() {
         assertTrue(CommandParser.parse("what is my rent?") is Command.Ask)
     }
+
+    @Test
+    fun musicCommands() {
+        assertEquals(Command.Play("calm music"), CommandParser.parse("play calm music"))
+        assertEquals(Command.MusicPause, CommandParser.parse("pause music"))
+        assertEquals(Command.MusicNext, CommandParser.parse("next song"))
+        assertEquals(Command.MusicStop, CommandParser.parse("stop music"))
+    }
+
+    @Test
+    fun playDoesNotTakeATimer() {
+        assertTrue(CommandParser.parse("start a timer for 5 minutes") !is Command.Play)
+    }
+
+    @Test
+    fun mailCommands() {
+        assertTrue(CommandParser.parse("check my email") is Command.Mail)
+        assertEquals(Command.Mail(true), CommandParser.parse("show unread emails"))
+        assertEquals(
+            Command.MailMark(true, com.pocket.assistant.core.MailTarget.All),
+            CommandParser.parse("mark all emails as read")
+        )
+        assertEquals(
+            Command.MailDelete(com.pocket.assistant.core.MailTarget.Latest),
+            CommandParser.parse("delete the latest email")
+        )
+    }
+
+    @Test
+    fun emailCommands() {
+        assertEquals(
+            Command.Email("anna@example.com", "I am late"),
+            CommandParser.parse("email anna@example.com saying I am late")
+        )
+        assertEquals(
+            Command.Reply("I will come at 5"),
+            CommandParser.parse("reply saying I will come at 5")
+        )
+    }
 }

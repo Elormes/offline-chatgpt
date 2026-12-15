@@ -10,16 +10,25 @@ import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
+import android.view.KeyEvent
 import java.util.Calendar
 
 /**
  * Runs one Command with normal Android intents. Every call returns a short
  * line that the app shows to the user.
+ *
+ * Gmail calls and music playback can block, so the view model runs them on
+ * a background thread.
  */
 class CommandRunner(
     private val context: Context,
     private val notes: NoteStore
 ) {
+
+    var settings: AppSettings = AppSettings.load(context)
+
+    /** The newest emails from the last read. Mark, delete and reply use it. */
+    private var lastMails: List<Mail> = emptyList()
 
     fun describe(command: Command): String = when (command) {
         is Command.Call -> "Call ${command.target}?"
@@ -34,6 +43,28 @@ class CommandRunner(
         is Command.OpenApp -> "Open ${command.name}?"
         is Command.Torch -> if (command.on) "Turn on the flashlight?" else "Turn off the flashlight?"
         Command.Battery -> "Check the battery?"
+        is Command.Play -> if (command.query.isBlank()) "Play music?" else "Play \"${command.query}\"?"
+        Command.MusicPause -> "Pause the music?"
+        Command.MusicResume -> "Play the music again?"
+        Command.MusicNext -> "Go to the next song?"
+        Command.MusicPrevious -> "Go to the previous song?"
+        Command.MusicStop -> "Stop the music?"
+        is Command.Mail -> if (command.unreadOnly) "Read unread email?" else "Read email?"
+        is Command.MailMark -> {
+            val picked = pickMails(command.target)
+            val word = if (command.read) "read" else "not read"
+            if (picked.isEmpty()) "Mark email as $word? Read your email first to pick it."
+            else "Mark ${picked.size} email${if (picked.size == 1) "" else "s"} as $word: ${subjects(picked)}"
+        }
+        is Command.MailDelete -> {
+            val picked = pickMails(command.target)
+            if (picked.isEmpty()) "Delete email? Read your email first to pick it."
+            else "Move ${picked.size} email${if (picked.size == 1) "" else "s"} to Trash: ${subjects(picked)}"
+        }
+        is Command.Email ->
+            if (command.text.isBlank()) "Send an email to ${command.to}?"
+            else "Send an email to ${command.to} with text: \"${command.text}\"?"
+        is Command.Reply -> "Send a reply to the newest email with text: \"${command.text}\"?"
     }
 
     fun run(command: Command): String = try {
@@ -51,12 +82,29 @@ class CommandRunner(
             is Command.OpenApp -> openApp(command.name)
             is Command.Torch -> torch(command.on)
             Command.Battery -> battery()
+            is Command.Play -> playMusic(command.query)
+            Command.MusicPause -> musicKey(KeyEvent.KEYCODE_MEDIA_PAUSE, "Paused.")
+            Command.MusicResume -> musicKey(KeyEvent.KEYCODE_MEDIA_PLAY, "Playing.")
+            Command.MusicNext -> musicKey(KeyEvent.KEYCODE_MEDIA_NEXT, "Next song.")
+            Command.MusicPrevious -> musicKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Previous song.")
+            Command.MusicStop -> musicKey(KeyEvent.KEYCODE_MEDIA_PAUSE, "Music stopped.")
+            is Command.Mail -> readMail(command.unreadOnly)
+            is Command.MailMark -> markMail(command.read, command.target)
+            is Command.MailDelete -> deleteMail(command.target)
+            is Command.Email -> sendEmail(command.to, command.text)
+            is Command.Reply -> reply(command.text)
         }
     } catch (e: SecurityException) {
         "I need permission for that. Allow it in the app settings."
     } catch (e: Exception) {
-        "Failed: ${e.message ?: "unknown error"}"
+        when (command) {
+            is Command.Mail, is Command.MailMark, is Command.MailDelete, is Command.Email, is Command.Reply ->
+                e.message?.takeIf { it.isNotBlank() } ?: "Gmail did not answer."
+            else -> "Failed: ${e.message ?: "unknown error"}"
+        }
     }
+
+    // ---------- phone commands ----------
 
     private fun call(target: String): String {
         val number = number(target) ?: return "I could not find $target in your contacts."
@@ -172,4 +220,158 @@ class CommandRunner(
         val suffix = if (hour < 12) "am" else "pm"
         return if (minute == 0) "$h $suffix" else "$h:%02d $suffix".format(minute)
     }
+
+    // ---------- music ----------
+
+    private fun playMusic(query: String): String {
+        val app = MusicLauncher.resolve(context, settings.musicApp)
+        if (app.key == "this") return playLocal(query)
+        val pick = SongPicker.pick(query)
+        val title = if (pick.song != null) {
+            pick.title
+        } else {
+            query.trim().replaceFirstChar { it.uppercase() }.ifBlank { "music" }
+        }
+        val artist = pick.artist
+        if (!MusicLauncher.play(context, app, title, artist)) {
+            return "${app.label} did not open. Pick another music app in Settings."
+        }
+        return when {
+            pick.song != null && pick.mood != null ->
+                "Here is a ${pick.mood} song: $title by $artist."
+            pick.song != null -> "Playing $title by $artist on ${app.label}."
+            else -> "I searched ${app.label} for \"$title\"."
+        }
+    }
+
+    private fun playLocal(query: String): String {
+        if (!MusicPlayer.hasPermission(context)) {
+            return "Allow music access for the app, then try again."
+        }
+        val all = MusicPlayer.tracks(context)
+        if (all.isEmpty()) return "I found no music on this phone."
+        var songs = if (SongPicker.isAnyMusic(query)) all else SongPicker.match(all, query)
+        if (songs.isEmpty()) return "I found no song for \"$query\"."
+        if (!SongPicker.isAnyMusic(query)) songs = songs.take(1)
+        if (!MusicPlayer.play(context, songs, 0)) return "The phone cannot play that file."
+        val track = MusicPlayer.current
+        return if (track != null) "Playing ${track.label}." else "Playing."
+    }
+
+    private fun musicKey(keyCode: Int, text: String): String {
+        val app = MusicLauncher.resolve(context, settings.musicApp)
+        if (app.key == "this") {
+            when (keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> MusicPlayer.pause()
+                KeyEvent.KEYCODE_MEDIA_PLAY -> MusicPlayer.resume()
+                KeyEvent.KEYCODE_MEDIA_NEXT -> MusicPlayer.next(context)
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> MusicPlayer.previous(context)
+            }
+            return text
+        }
+        MusicLauncher.sendKey(context, keyCode)
+        return text
+    }
+
+    // ---------- Gmail ----------
+
+    private fun gmail(): GmailClient {
+        val s = settings
+        if (!s.gmailReady) {
+            throw IllegalStateException("Add your Gmail address and app password in the Settings tab first.")
+        }
+        return GmailClient(s.gmailUser, s.gmailPassword)
+    }
+
+    private fun pickMails(target: MailTarget): List<Mail> = when (target) {
+        MailTarget.All -> lastMails
+        MailTarget.Latest -> lastMails.take(1)
+        is MailTarget.Index -> listOfNotNull(lastMails.getOrNull(target.number - 1))
+        is MailTarget.Person -> {
+            val name = target.name.lowercase()
+            lastMails.filter { mail -> name.isNotEmpty() && mail.from.lowercase().contains(name) }
+        }
+    }
+
+    private fun subjects(mails: List<Mail>): String =
+        mails.joinToString("; ") { "\"${it.subject}\" from ${it.from}" }.take(200)
+
+    private fun readMail(unreadOnly: Boolean): String {
+        val mails = gmail().fetchRecent(settings.mailCount, unreadOnly)
+        lastMails = mails
+        if (mails.isEmpty()) {
+            return if (unreadOnly) "You have no unread email." else "Your inbox is empty."
+        }
+        val out = StringBuilder(if (unreadOnly) "Unread email:" else "Newest email:")
+        mails.forEachIndexed { index, mail ->
+            out.append("\n").append(index + 1).append(". ")
+            if (mail.unread) out.append("(new) ")
+            out.append("From: ").append(mail.from)
+            out.append("\n   Subject: ").append(mail.subject)
+            if (mail.preview.isNotBlank()) {
+                out.append("\n   ").append(mail.preview.replace(Regex("\\s+"), " ").take(100))
+            }
+        }
+        return out.toString()
+    }
+
+    private fun markMail(read: Boolean, target: MailTarget): String {
+        if (lastMails.isEmpty()) return "Read your email first. Say: check my email."
+        val picked = pickMails(target)
+        if (picked.isEmpty()) return "I found no email for that."
+        val client = gmail()
+        for (mail in picked) {
+            if (read) client.markRead(mail.uid) else client.markUnread(mail.uid)
+        }
+        val ids = picked.map { it.uid }.toSet()
+        lastMails = lastMails.map { if (it.uid in ids) it.copy(unread = !read) else it }
+        val word = if (read) "read" else "not read"
+        return if (picked.size == 1) "Marked it as $word."
+        else "Marked ${picked.size} emails as $word."
+    }
+
+    private fun deleteMail(target: MailTarget): String {
+        if (lastMails.isEmpty()) return "Read your email first. Say: check my email."
+        val picked = pickMails(target)
+        if (picked.isEmpty()) return "I found no email for that."
+        val client = gmail()
+        for (mail in picked) client.trash(mail.uid)
+        val ids = picked.map { it.uid }.toSet()
+        lastMails = lastMails.filter { it.uid !in ids }
+        return if (picked.size == 1) "Moved the email to Trash."
+        else "Moved ${picked.size} emails to Trash."
+    }
+
+    private fun sendEmail(
+        to: String,
+        text: String,
+        subject: String? = null,
+        inReplyTo: String? = null
+    ): String {
+        val address = to.trim()
+        if (!address.contains('@')) {
+            return "That is not an email address. Use a full address, like anna@example.com."
+        }
+        val body = text.trim()
+        if (body.isEmpty()) {
+            return "Add what to say. For example: email anna@example.com saying I am late."
+        }
+        val cleanSubject = subject?.trim().orEmpty().ifEmpty {
+            body.replace(Regex("\\s+"), " ").take(60)
+        }
+        gmail().send(address, cleanSubject, body, inReplyTo)
+        return "Email sent to $address."
+    }
+
+    private fun reply(text: String): String {
+        if (text.isBlank()) return "Add what to say. For example: reply saying I will come at 5."
+        val mails = if (lastMails.isEmpty()) gmail().fetchRecent(1) else lastMails
+        lastMails = mails
+        val mail = mails.firstOrNull() ?: return "There is no email to reply to."
+        val to = addressOf(mail.from)
+        return sendEmail(to, text, "Re: ${mail.subject}", mail.messageId)
+    }
+
+    private fun addressOf(from: String): String =
+        Regex("<([^>]+)>").find(from)?.groupValues?.get(1) ?: from.trim()
 }
