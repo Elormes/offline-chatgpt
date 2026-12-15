@@ -5,6 +5,8 @@
     <!-- Keeps a long model download running when the screen goes off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Shows the pairing code prompt while the Wireless debugging dialog is open. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- For the built-in music player. -->
@@ -62,6 +64,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Reads the 6-digit pairing code from the notification reply. -->
+        <receiver
+            android:name=".hidden.PairingReplyReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>
