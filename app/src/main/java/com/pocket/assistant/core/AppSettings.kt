@@ -11,7 +11,8 @@ data class AppSettings(
     val gmailPassword: String = "",
     val mailCount: Int = 6,
     val musicApp: String = "auto",
-    val lastModelId: String = ""
+    val lastModelId: String = "",
+    val hiddenScreen: Boolean = false
 ) {
     val gmailReady: Boolean
         get() = gmailUser.isNotBlank() && gmailPassword.isNotBlank()
@@ -23,6 +24,7 @@ data class AppSettings(
         private const val KEY_COUNT = "mail_count"
         private const val KEY_MUSIC = "music_app"
         private const val KEY_MODEL = "last_model_id"
+        private const val KEY_HIDDEN = "hidden_screen"
 
         fun load(context: Context): AppSettings {
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -31,7 +33,8 @@ data class AppSettings(
                 gmailPassword = p.getString(KEY_PASS, "") ?: "",
                 mailCount = p.getInt(KEY_COUNT, 6),
                 musicApp = p.getString(KEY_MUSIC, "auto") ?: "auto",
-                lastModelId = p.getString(KEY_MODEL, "") ?: ""
+                lastModelId = p.getString(KEY_MODEL, "") ?: "",
+                hiddenScreen = p.getBoolean(KEY_HIDDEN, false)
             )
         }
 
@@ -42,6 +45,7 @@ data class AppSettings(
                 .putInt(KEY_COUNT, settings.mailCount)
                 .putString(KEY_MUSIC, settings.musicApp)
                 .putString(KEY_MODEL, settings.lastModelId)
+                .putBoolean(KEY_HIDDEN, settings.hiddenScreen)
                 .apply()
         }
     }
