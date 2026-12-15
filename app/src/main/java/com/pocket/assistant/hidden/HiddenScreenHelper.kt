@@ -21,6 +21,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.Process
@@ -32,6 +33,7 @@ import android.view.InputEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.pocket.assistant.core.NotificationDump
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -41,6 +43,9 @@ import java.io.OutputStreamWriter
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
@@ -183,6 +188,12 @@ private class Controller(val token: String) {
             "launch" -> launchOnDisplay(request)
             "dump" -> dump(request)
             "tap" -> tap(request)
+            "type" -> typeText(request)
+            "key" -> keyPress(request)
+            "screen" -> screen(request)
+            "toggle" -> toggle(request)
+            "screenshot" -> screenshot()
+            "notifications" -> notifications()
             "playing" -> playing(request)
             "close" -> {
                 release()
@@ -327,9 +338,16 @@ private class Controller(val token: String) {
         val pkg = request.optString("package")
         val uri = request.optString("uri")
         val action = request.optString("action").ifBlank { Intent.ACTION_VIEW }
-        if (pkg.isBlank()) return error("bad") to false
-        if (visibleOnMain(pkg)) return error("in_use") to false
-        val started = startActivity(id, action, uri, pkg)
+        if (pkg.isBlank() && uri.isBlank()) return error("bad") to false
+        if (pkg.isNotBlank() && visibleOnMain(pkg)) return error("in_use") to false
+        val extras = LinkedHashMap<String, String>()
+        val extraJson = request.optJSONObject("extras")
+        if (extraJson != null) {
+            for (key in extraJson.keys()) {
+                extras[key] = extraJson.optString(key)
+            }
+        }
+        val started = startActivity(id, action, uri, pkg, extras)
         return if (started) ok(JSONObject().put("displayId", id)) to false else error("start_failed") to false
     }
 
@@ -382,9 +400,18 @@ private class Controller(val token: String) {
         return null
     }
 
-    private fun startActivity(id: Int, action: String, uri: String, pkg: String): Boolean {
-        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).setPackage(pkg)
+    private fun startActivity(
+        id: Int,
+        action: String,
+        uri: String,
+        pkg: String,
+        extras: Map<String, String> = emptyMap()
+    ): Boolean {
+        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (pkg.isNotBlank()) intent.setPackage(pkg)
+        if (action == Intent.ACTION_MAIN) intent.addCategory(Intent.CATEGORY_LAUNCHER)
         if (uri.isNotBlank()) intent.data = Uri.parse(uri)
+        for ((key, value) in extras) intent.putExtra(key, value)
         try {
             val atm = activityTaskManager()
             if (atm != null) {
@@ -409,7 +436,20 @@ private class Controller(val token: String) {
             args += "-d"
             args += uri
         }
-        args += listOf("-p", pkg, "-f", "0x10000000")
+        if (action == Intent.ACTION_MAIN) {
+            args += "-c"
+            args += Intent.CATEGORY_LAUNCHER
+        }
+        if (pkg.isNotBlank()) {
+            args += "-p"
+            args += pkg
+        }
+        for ((key, value) in extras) {
+            args += "--es"
+            args += key
+            args += value
+        }
+        args += listOf("-f", "0x10000000")
         val (code, output) = run(args, 12_000)
         if (code != 0 || output.contains("Error") || output.contains("Exception")) {
             System.err.println("PocketHidden: am start failed ($code): ${output.take(300)}")
@@ -425,6 +465,149 @@ private class Controller(val token: String) {
         return ok(
             JSONObject().put("displayId", id).put("width", width).put("height", height).put("nodes", nodes)
         ) to false
+    }
+
+    private fun typeText(request: JSONObject): Pair<JSONObject, Boolean> {
+        val id = request.optInt("displayId", displayId)
+        if (virtualDisplay == null || id != displayId) return error("no_display") to false
+        val text = request.optString("text").replace("\n", " ")
+        if (text.isEmpty()) return error("bad") to false
+        if (ui.setText(id, text)) return ok(JSONObject()) to false
+        val encoded = text.replace(" ", "%s")
+        val (code, _) = run(
+            listOf("/system/bin/input", "-d", id.toString(), "text", encoded),
+            10_000
+        )
+        return if (code == 0) ok(JSONObject()) to false else error("type_failed") to false
+    }
+
+    private fun keyPress(request: JSONObject): Pair<JSONObject, Boolean> {
+        val name = request.optString("name").lowercase()
+        val keyCode = when (name) {
+            "back" -> "KEYCODE_BACK"
+            "home" -> "KEYCODE_HOME"
+            "recents" -> "KEYCODE_APP_SWITCH"
+            "enter" -> "KEYCODE_ENTER"
+            "delete" -> "KEYCODE_DEL"
+            "search" -> "KEYCODE_SEARCH"
+            "tab" -> "KEYCODE_TAB"
+            else -> return error("bad") to false
+        }
+        val target = request.optInt("displayId", -1)
+        val args = if (target > 0) {
+            if (virtualDisplay == null || target != displayId) return error("no_display") to false
+            listOf("/system/bin/input", "-d", target.toString(), "keyevent", keyCode)
+        } else {
+            listOf("/system/bin/input", "keyevent", keyCode)
+        }
+        val (code, _) = run(args, 8000)
+        return if (code == 0) ok(JSONObject()) to false else error("key_failed") to false
+    }
+
+    private fun screen(request: JSONObject): Pair<JSONObject, Boolean> {
+        val skip = request.optString("skipPackage")
+        val nodes = ui.dump(Display.DEFAULT_DISPLAY, skip.ifBlank { null })
+            ?: return error("ui_unavailable") to false
+        val (w, h, _) = screenSize()
+        return ok(JSONObject().put("width", w).put("height", h).put("nodes", nodes)) to false
+    }
+
+    private fun toggle(request: JSONObject): Pair<JSONObject, Boolean> {
+        val name = request.optString("name").lowercase()
+        val on = request.optBoolean("on")
+        val enabled = if (on) "enable" else "disable"
+        return when (name) {
+            "wifi" -> {
+                val result = run(listOf("/system/bin/svc", "wifi", enabled), 10_000)
+                if (result.first == 0) ok(JSONObject()) to false else error("toggle_failed") to false
+            }
+            "bluetooth" -> {
+                val first = run(listOf("/system/bin/cmd", "bluetooth_manager", enabled), 10_000)
+                val bad = first.first != 0 || first.second.contains("Unknown command", true) ||
+                    first.second.contains("Error", true) || first.second.contains("Exception", true)
+                if (!bad) return ok(JSONObject()) to false
+                val second = run(listOf("/system/bin/svc", "bluetooth", enabled), 10_000)
+                if (second.first == 0) ok(JSONObject()) to false else error("toggle_failed") to false
+            }
+            "airplane" -> {
+                val first = run(listOf("/system/bin/cmd", "connectivity", "airplane-mode", enabled), 8_000)
+                val bad = first.first != 0 || first.second.contains("Unknown", true) ||
+                    first.second.contains("Error", true) || first.second.contains("Exception", true)
+                if (!bad) return ok(JSONObject()) to false
+                run(listOf("/system/bin/settings", "put", "global", "airplane_mode_on", if (on) "1" else "0"), 5_000)
+                run(
+                    listOf(
+                        "/system/bin/am", "broadcast", "-a", "android.intent.action.AIRPLANE_MODE",
+                        "--ez", "state", if (on) "true" else "false"
+                    ),
+                    5_000
+                )
+                ok(JSONObject()) to false
+            }
+            "dnd" -> {
+                val first = run(listOf("/system/bin/cmd", "notification", "set_dnd", if (on) "on" else "off"), 8_000)
+                val bad = first.first != 0 || first.second.contains("Unknown", true) ||
+                    first.second.contains("Error", true) || first.second.contains("Exception", true)
+                if (!bad) return ok(JSONObject()) to false
+                val second = run(
+                    listOf("/system/bin/settings", "put", "global", "zen_mode", if (on) "1" else "0"),
+                    5_000
+                )
+                if (second.first == 0) ok(JSONObject()) to false else error("toggle_failed") to false
+            }
+            "rotation" -> {
+                val result = run(
+                    listOf("/system/bin/settings", "put", "system", "accelerometer_rotation", if (on) "1" else "0"),
+                    5_000
+                )
+                if (result.first == 0) ok(JSONObject()) to false else error("toggle_failed") to false
+            }
+            else -> error("bad") to false
+        }
+    }
+
+    private fun screenshot(): Pair<JSONObject, Boolean> {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val dir = "/sdcard/Pictures/Screenshots"
+        run(listOf("/system/bin/mkdir", "-p", dir), 5_000)
+        var path = "$dir/Screenshot_$stamp.png"
+        var result = run(listOf("/system/bin/screencap", "-p", path), 15_000)
+        if (result.first != 0) {
+            path = "/data/local/tmp/pocket_screenshot_$stamp.png"
+            result = run(listOf("/system/bin/screencap", "-p", path), 15_000)
+        }
+        if (result.first != 0) return error("screenshot_failed") to false
+        if (path.startsWith("/sdcard/")) {
+            run(
+                listOf(
+                    "/system/bin/am", "broadcast", "-a",
+                    "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://$path"
+                ),
+                5_000
+            )
+        }
+        return ok(JSONObject().put("path", path)) to false
+    }
+
+    private fun notifications(): Pair<JSONObject, Boolean> {
+        val (_, output) = run(listOf("/system/bin/dumpsys", "notification", "--noredact"), 15_000)
+        val notes = NotificationDump.parse(output)
+        val pm = context.packageManager
+        val array = JSONArray()
+        for (note in notes) {
+            val label = runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(note.pkg, 0)).toString()
+            }.getOrDefault(note.pkg)
+            array.put(
+                JSONObject()
+                    .put("a", label)
+                    .put("p", note.pkg)
+                    .put("t", note.title)
+                    .put("x", note.text)
+                    .put("time", note.time)
+            )
+        }
+        return ok(JSONObject().put("notifications", array)) to false
     }
 
     private fun tap(request: JSONObject): Pair<JSONObject, Boolean> {
@@ -601,7 +784,7 @@ private class UiReader(private val context: Context) {
         automation = null
     }
 
-    fun dump(displayId: Int): JSONArray? {
+    fun dump(displayId: Int, skipPackage: String? = null): JSONArray? {
         var lastError: Throwable? = null
         repeat(2) {
             try {
@@ -615,6 +798,7 @@ private class UiReader(private val context: Context) {
                 val budget = intArrayOf(1400)
                 for (window in windows) {
                     val root = runCatching { window.root }.getOrNull() ?: continue
+                    if (skipPackage != null && root.packageName?.toString() == skipPackage) continue
                     collect(root, out, budget, 0)
                 }
                 return out
@@ -625,6 +809,27 @@ private class UiReader(private val context: Context) {
         }
         System.err.println("PocketHidden: UI read failed: ${lastError?.javaClass?.simpleName}: ${lastError?.message}")
         return null
+    }
+
+    /** Puts [text] in the focused text field of the hidden screen. */
+    @Synchronized
+    fun setText(displayId: Int, text: String): Boolean {
+        return try {
+            val ui = ensure()
+            val windows = windowsFor(ui, displayId)
+            for (window in windows) {
+                val root = runCatching { window.root }.getOrNull() ?: continue
+                val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: continue
+                if (!focused.isEditable) continue
+                val args = Bundle()
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
+            }
+            false
+        } catch (e: Throwable) {
+            System.err.println("PocketHidden: set text failed: ${e.javaClass.simpleName}: ${e.message}")
+            false
+        }
     }
 
     private fun windowsFor(ui: UiAutomation, displayId: Int): List<AccessibilityWindowInfo> {
