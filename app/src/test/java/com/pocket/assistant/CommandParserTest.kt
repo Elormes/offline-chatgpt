@@ -60,6 +60,23 @@ class CommandParserTest {
     }
 
     @Test
+    fun playWithNamedApp() {
+        assertEquals(
+            Command.Play("Halloween music", app = "YouTube"),
+            CommandParser.parse("play Halloween music from YouTube")
+        )
+        assertEquals(
+            Command.Play("music", app = "Spotify"),
+            CommandParser.parse("play music on Spotify")
+        )
+        assertEquals(
+            Command.Play("Thriller", app = "YouTube Music"),
+            CommandParser.parse("play Thriller on YouTube Music")
+        )
+        assertEquals(Command.Play("calm music"), CommandParser.parse("play the calm music"))
+    }
+
+    @Test
     fun playDoesNotTakeATimer() {
         assertTrue(CommandParser.parse("start a timer for 5 minutes") !is Command.Play)
     }

@@ -66,6 +66,17 @@ class CommandSpecsTest {
     }
 
     @Test
+    fun modelFieldsBuildPlayWithApp() {
+        val spec = CommandSpecs.byId("play")!!
+        val command = spec.fromArgs(
+            mapOf("id" to "play", "query" to "music", "app" to "YouTube")
+        )
+        assertEquals(Command.Play("music", app = "YouTube"), command)
+        val plain = spec.fromArgs(mapOf("id" to "play", "query" to "calm music", "app" to ""))
+        assertEquals(Command.Play("calm music"), plain)
+    }
+
+    @Test
     fun modelFieldsBuildEmail() {
         val spec = CommandSpecs.byId("email")!!
         val command = spec.fromArgs(
