@@ -20,6 +20,21 @@
         <intent>
             <action android:name="android.intent.action.DIAL" />
         </intent>
+        <!-- Lets the app find the media service of a music app. -->
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
+        <package android:name="com.spotify.music" />
+        <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.google.android.music" />
+        <package android:name="com.sec.android.app.music" />
+        <package android:name="com.miui.player" />
+        <package android:name="com.oppo.music" />
+        <package android:name="com.coloros.music" />
+        <package android:name="com.asus.music" />
+        <package android:name="com.huawei.music" />
+        <package android:name="com.vivo.music" />
+        <package android:name="com.android.music" />
     </queries>
 
     <application
