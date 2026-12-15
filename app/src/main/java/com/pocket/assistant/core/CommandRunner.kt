@@ -232,8 +232,29 @@ class CommandRunner(
     }
 
     private fun playMusic(command: Command.Play): String {
-        val app = MusicLauncher.resolve(context, settings.musicApp)
-        if (app.key == "this") return playLocal(command)
+        var note = ""
+        val app: MusicLauncher.MusicApp
+        if (command.app.isNotBlank()) {
+            // The user named a music app. Use it, not the default app.
+            val wanted = MusicLauncher.byName(command.app)
+            when {
+                wanted == null -> {
+                    app = MusicLauncher.resolve(context, settings.musicApp)
+                    note = "I did not know the app \"${command.app}\", so I used ${app.label}. "
+                }
+                MusicLauncher.isInstalled(context, wanted) -> app = wanted
+                wanted.key == "youtube" &&
+                    MusicLauncher.isInstalled(context, MusicLauncher.byKey("ytmusic")) -> {
+                    app = MusicLauncher.byKey("ytmusic")
+                    note = "YouTube is not on this phone, so I used YouTube Music. "
+                }
+                else -> return "${wanted.label} is not on this phone. " +
+                    "I did not play it. Pick another music app in Settings."
+            }
+        } else {
+            app = MusicLauncher.resolve(context, settings.musicApp)
+        }
+        if (app.key == "this") return note + playLocal(command)
         val pick = SongPicker.pick(command.query)
         val title: String
         val artist: String
@@ -248,22 +269,25 @@ class CommandRunner(
             }
             artist = pick.artist
         }
-        return when (MusicLauncher.play(context, app, title, artist)) {
+        val result = when (MusicLauncher.play(context, app, title, artist)) {
             MusicLauncher.PlayResult.FAILED ->
                 "${app.label} did not open. Pick another music app in Settings."
-            MusicLauncher.PlayResult.SEARCHED ->
+            MusicLauncher.PlayResult.SEARCHED -> {
+                val item = if (app.key == "youtube") "video" else "result"
                 "I opened ${app.label} and searched for \"$title\". " +
-                    "Tap the first result to play it."
+                    "Tap the first $item to play it."
+            }
             MusicLauncher.PlayResult.PLAYED -> when {
                 command.title.isNotBlank() && artist.isNotBlank() ->
                     "Playing \"$title\" by $artist on ${app.label}."
                 command.title.isNotBlank() -> "Playing \"$title\" on ${app.label}."
                 pick.song != null && pick.mood != null ->
-                    "Here is a ${pick.mood} song: $title by $artist."
+                    "Here is a ${pick.mood} song: $title by $artist, on ${app.label}."
                 pick.song != null -> "Playing $title by $artist on ${app.label}."
                 else -> "I started \"$title\" on ${app.label}."
             }
         }
+        return note + result
     }
 
     private fun playLocal(command: Command.Play): String {
