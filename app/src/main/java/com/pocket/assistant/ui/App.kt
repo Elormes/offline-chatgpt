@@ -24,9 +24,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +48,7 @@ import com.pocket.assistant.core.Llm
 import com.pocket.assistant.core.ModelState
 import com.pocket.assistant.core.MusicLauncher
 import com.pocket.assistant.core.NoteFile
+import com.pocket.assistant.hidden.HiddenScreenBridge
 
 @Composable
 fun AssistantApp(
@@ -377,6 +380,8 @@ private fun SettingsTab(vm: AssistantViewModel) {
     var password by remember(settings.gmailPassword) { mutableStateOf(settings.gmailPassword) }
     var showPassword by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) { vm.refreshHiddenState() }
+
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         item {
             Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -464,6 +469,99 @@ private fun SettingsTab(vm: AssistantViewModel) {
                     }
                 }
             }
+        }
+        item { HiddenScreenCard(vm) }
+    }
+}
+
+@Composable
+private fun HiddenScreenCard(vm: AssistantViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val status by vm.hiddenStatus.collectAsStateWithLifecycle()
+    val pairingPort by vm.pairingPort.collectAsStateWithLifecycle()
+    val busy by vm.hiddenBusy.collectAsStateWithLifecycle()
+    var code by remember { mutableStateOf("") }
+    val supported = HiddenScreenBridge.isSupported()
+
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("Hidden screen", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "Play Spotify on a hidden screen. Spotify does not show on your phone screen. " +
+                    "It uses the phone's own ADB through Wireless debugging. " +
+                    "Turn Wireless debugging off when you finish.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(status, style = MaterialTheme.typography.bodyMedium)
+            if (pairingPort != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Use the notification, or put this app in split screen with Settings. " +
+                        "Type the 6-digit code from the dialog.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { value -> code = value.filter { it.isDigit() }.take(6) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("6-digit code") },
+                        singleLine = true
+                    )
+                    Button(
+                        onClick = {
+                            vm.sendPairingCode(code)
+                            code = ""
+                        },
+                        enabled = code.length == 6 && !busy
+                    ) { Text("Send") }
+                }
+            }
+            if (busy) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { vm.startPairing() }, enabled = supported && !busy) { Text("Pair") }
+                OutlinedButton(onClick = { vm.connectHidden() }, enabled = supported && !busy) { Text("Connect") }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { vm.closeHiddenScreen() }, enabled = supported && !busy) {
+                    Text("Close hidden screen")
+                }
+                TextButton(onClick = { vm.forgetHiddenPairing() }, enabled = supported && !busy) {
+                    Text("Forget pairing")
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = settings.hiddenScreen,
+                    onCheckedChange = { vm.setHiddenScreen(it) },
+                    enabled = supported
+                )
+                Text(
+                    "Use the hidden screen for Spotify",
+                    modifier = Modifier.padding(start = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "Steps: 1. Turn on Wireless debugging in Developer options and keep Wi-Fi on. " +
+                    "2. Tap Pair, then \"Pair device with pairing code\" in Wireless debugging. " +
+                    "3. Type the 6-digit code in the notification. " +
+                    "4. Tap Connect. Keep Wireless debugging on while you use the hidden screen.",
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }
