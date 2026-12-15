@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,7 +41,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocket.assistant.AssistantViewModel
-import com.pocket.assistant.Pending
 import com.pocket.assistant.core.CommandSpecs
 import com.pocket.assistant.core.Llm
 import com.pocket.assistant.core.ModelState
@@ -55,7 +53,6 @@ fun AssistantApp(
     onStartSpeech: ((String) -> Unit) -> Unit
 ) {
     var tab by remember { mutableIntStateOf(0) }
-    val pending by vm.pending.collectAsStateWithLifecycle()
     val modelState by vm.modelState.collectAsStateWithLifecycle()
 
     MaterialTheme {
@@ -88,9 +85,6 @@ fun AssistantApp(
                     else -> SettingsTab(vm)
                 }
             }
-        }
-        pending?.let { item ->
-            ConfirmDialog(item = item, onConfirm = vm::confirm, onCancel = vm::cancel)
         }
     }
 }
@@ -487,19 +481,4 @@ private fun MusicOptionRow(label: String, dim: Boolean, selected: Boolean, onCli
             color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
         )
     }
-}
-
-@Composable
-private fun ConfirmDialog(item: Pending, onConfirm: () -> Unit, onCancel: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text("Do it?") },
-        text = { Text(item.description) },
-        confirmButton = {
-            Button(onClick = onConfirm) { Text("Do it") }
-        },
-        dismissButton = {
-            TextButton(onClick = onCancel) { Text("Cancel") }
-        }
-    )
 }
