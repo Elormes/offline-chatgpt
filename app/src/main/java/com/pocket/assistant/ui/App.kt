@@ -23,6 +23,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,7 +35,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocket.assistant.AssistantViewModel
@@ -42,6 +46,7 @@ import com.pocket.assistant.Pending
 import com.pocket.assistant.core.CommandSpecs
 import com.pocket.assistant.core.Llm
 import com.pocket.assistant.core.ModelState
+import com.pocket.assistant.core.MusicLauncher
 import com.pocket.assistant.core.NoteFile
 
 @Composable
@@ -72,13 +77,15 @@ fun AssistantApp(
                     TabButton("Notes", tab == 1) { tab = 1 }
                     TabButton("Commands", tab == 2) { tab = 2 }
                     TabButton("Model", tab == 3) { tab = 3 }
+                    TabButton("Settings", tab == 4) { tab = 4 }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 when (tab) {
                     0 -> AssistantTab(vm, modelState, onStartSpeech)
                     1 -> NotesTab(vm)
                     2 -> CommandsTab()
-                    else -> ModelTab(vm, modelState)
+                    3 -> ModelTab(vm, modelState)
+                    else -> SettingsTab(vm)
                 }
             }
         }
@@ -365,6 +372,120 @@ private fun CommandsTab() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsTab(vm: AssistantViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var user by remember(settings.gmailUser) { mutableStateOf(settings.gmailUser) }
+    var password by remember(settings.gmailPassword) { mutableStateOf(settings.gmailPassword) }
+    var showPassword by remember { mutableStateOf(false) }
+
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("Gmail", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "Read, mark, delete, send and reply to email. Gmail uses the internet. " +
+                            "Your notes, chats and the model stay on this phone.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (settings.gmailReady) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            "Connected as ${settings.gmailUser}.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = user,
+                        onValueChange = { user = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Gmail address") },
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("App password (16 letters)") },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None
+                        else PasswordVisualTransformation()
+                    )
+                    TextButton(onClick = { showPassword = !showPassword }) {
+                        Text(if (showPassword) "Hide the password" else "Show the password")
+                    }
+                    Text(
+                        "To get an app password: Google Account, Security, 2-Step Verification, " +
+                            "App passwords. A normal password does not work. " +
+                            "The password stays on this phone.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.saveGmail(user, password) },
+                            enabled = user.isNotBlank() && password.isNotBlank()
+                        ) { Text("Save Gmail") }
+                        if (settings.gmailReady) {
+                            OutlinedButton(onClick = { vm.testGmail() }) { Text("Test") }
+                            OutlinedButton(onClick = {
+                                vm.clearGmail()
+                                user = ""
+                                password = ""
+                            }) { Text("Clear") }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("Music", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "Where the music plays. Auto takes the first music app on this phone. " +
+                            "The built-in player plays songs saved on the phone.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    MusicOptionRow("Auto", false, settings.musicApp == "auto") {
+                        vm.setMusicApp("auto")
+                    }
+                    for (app in MusicLauncher.APPS) {
+                        val installed = MusicLauncher.isInstalled(context, app)
+                        MusicOptionRow(
+                            label = if (installed) app.label else "${app.label} (not on this phone)",
+                            dim = !installed,
+                            selected = settings.musicApp == app.key
+                        ) { vm.setMusicApp(app.key) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicOptionRow(label: String, dim: Boolean, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
