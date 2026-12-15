@@ -1,14 +1,22 @@
 package com.pocket.assistant.core
 
 import android.app.SearchManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.view.KeyEvent
+import android.support.v4.media.MediaBrowserCompat
+import android.support.v4.media.session.MediaControllerCompat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hands the music to a music app on the phone, for example Spotify.
@@ -120,44 +128,146 @@ object MusicLauncher {
         }
     }
 
+    /** What happened when the app asked a music app to play a song. */
+    enum class PlayResult { PLAYED, SEARCHED, FAILED }
+
     /**
      * Plays [title] by [artist] in the music app. A blank title plays music
      * the phone already knows.
-     * Returns false when the app is not on the phone.
+     *
+     * [PlayResult.PLAYED] means the app started the song. [PlayResult.SEARCHED]
+     * means the app only opened the search results. Spotify does that: it
+     * does not let other apps start a song.
      */
-    fun play(context: Context, app: MusicApp, title: String, artist: String): Boolean {
-        if (app.key == "this") return false
+    fun play(context: Context, app: MusicApp, title: String, artist: String): PlayResult {
+        if (app.key == "this") return PlayResult.FAILED
         val query = listOf(title, artist)
             .filter { it.isNotBlank() }
             .joinToString(" ")
             .ifBlank { "music" }
         val packageName = app.packages.firstOrNull { packageInstalled(context, it) }
 
-        // 1. The app plays the song itself, the way a voice search does.
+        // 1. Ask the app's media service to search and start the first song.
+        //    YouTube Music plays the song this way. Spotify blocks the service.
+        if (packageName != null && app.key != "spotify" && app.key != "device") {
+            if (playWithBrowser(context, packageName, query)) return PlayResult.PLAYED
+        }
+
+        // 2. The standard Android search. Some music apps play from it.
         if (packageName != null) {
             val play = playFromSearch(query, title, artist)
             play.setPackage(packageName)
-            if (start(context, play)) return true
+            if (start(context, play)) {
+                return if (app.key == "device") PlayResult.PLAYED else PlayResult.SEARCHED
+            }
         }
 
-        // 2. The app's own search link, for example Spotify.
+        // 3. The app's own search link, for example Spotify.
         val search = searchIntent(app, query)
         if (search != null) {
             if (packageName != null) search.setPackage(packageName)
-            if (start(context, search)) return true
+            if (start(context, search)) return PlayResult.SEARCHED
         }
 
-        // 3. The system search, which any music app may answer.
-        if (start(context, playFromSearch(query, title, artist))) return true
+        // 4. The system search, which any music app may answer.
+        if (start(context, playFromSearch(query, title, artist))) return PlayResult.SEARCHED
 
-        // 4. The app itself. Then press play, in case it kept the last song.
+        // 5. The app itself. Then press play, in case it kept the last song.
         val launch = packageName?.let { context.packageManager.getLaunchIntentForPackage(it) }
         if (launch != null && start(context, launch)) {
             Handler(Looper.getMainLooper())
                 .postDelayed({ sendKey(context, KeyEvent.KEYCODE_MEDIA_PLAY) }, 1600)
-            return true
+            return PlayResult.SEARCHED
+        }
+        return PlayResult.FAILED
+    }
+
+    /**
+     * Connects to the app's media browser service, searches for [query], and
+     * starts the first playable result. This is the path Android Auto uses.
+     * Returns true only when the service took the search and play request.
+     */
+    private fun playWithBrowser(context: Context, packageName: String, query: String): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        val services = try {
+            context.packageManager.queryIntentServices(
+                Intent("android.media.browse.MediaBrowserService").setPackage(packageName),
+                0
+            )
+        } catch (error: Exception) {
+            return false
+        }
+        for (service in services) {
+            val name = service.serviceInfo?.name ?: continue
+            if (tryBrowser(context, packageName, name, query)) return true
         }
         return false
+    }
+
+    private fun tryBrowser(
+        context: Context,
+        packageName: String,
+        serviceName: String,
+        query: String
+    ): Boolean {
+        val done = CountDownLatch(1)
+        val played = AtomicBoolean(false)
+        val main = Handler(Looper.getMainLooper())
+        var browser: MediaBrowserCompat? = null
+        main.post {
+            try {
+                lateinit var created: MediaBrowserCompat
+                created = MediaBrowserCompat(
+                    context,
+                    ComponentName(packageName, serviceName),
+                    object : MediaBrowserCompat.ConnectionCallback() {
+                        override fun onConnected() {
+                            try {
+                                created.search(
+                                    query,
+                                    null,
+                                    object : MediaBrowserCompat.SearchCallback() {
+                                        override fun onSearchResult(
+                                            searchQuery: String,
+                                            extras: Bundle?,
+                                            items: List<MediaBrowserCompat.MediaItem>
+                                        ) {
+                                            val item = items.firstOrNull {
+                                                it.isPlayable && !it.mediaId.isNullOrBlank()
+                                            } ?: items.firstOrNull { !it.mediaId.isNullOrBlank() }
+                                            if (item != null) {
+                                                val controller = MediaControllerCompat(context, created.sessionToken)
+                                                controller.transportControls.playFromMediaId(item.mediaId, null)
+                                                played.set(true)
+                                            }
+                                            done.countDown()
+                                        }
+                                    }
+                                )
+                            } catch (error: Exception) {
+                                done.countDown()
+                            }
+                        }
+
+                        override fun onConnectionFailed() {
+                            done.countDown()
+                        }
+
+                        override fun onConnectionSuspended() {
+                            done.countDown()
+                        }
+                    },
+                    null
+                )
+                browser = created
+                created.connect()
+            } catch (error: Exception) {
+                done.countDown()
+            }
+        }
+        done.await(5, TimeUnit.SECONDS)
+        main.postDelayed({ runCatching { browser?.disconnect() } }, 600)
+        return played.get()
     }
 
     /** Presses one media button on the phone, for any music app. */

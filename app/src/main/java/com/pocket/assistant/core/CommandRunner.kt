@@ -248,17 +248,21 @@ class CommandRunner(
             }
             artist = pick.artist
         }
-        if (!MusicLauncher.play(context, app, title, artist)) {
-            return "${app.label} did not open. Pick another music app in Settings."
-        }
-        return when {
-            command.title.isNotBlank() && artist.isNotBlank() ->
-                "Playing \"$title\" by $artist on ${app.label}."
-            command.title.isNotBlank() -> "Playing \"$title\" on ${app.label}."
-            pick.song != null && pick.mood != null ->
-                "Here is a ${pick.mood} song: $title by $artist."
-            pick.song != null -> "Playing $title by $artist on ${app.label}."
-            else -> "I searched ${app.label} for \"$title\"."
+        return when (MusicLauncher.play(context, app, title, artist)) {
+            MusicLauncher.PlayResult.FAILED ->
+                "${app.label} did not open. Pick another music app in Settings."
+            MusicLauncher.PlayResult.SEARCHED ->
+                "I opened ${app.label} and searched for \"$title\". " +
+                    "Tap the first result to play it."
+            MusicLauncher.PlayResult.PLAYED -> when {
+                command.title.isNotBlank() && artist.isNotBlank() ->
+                    "Playing \"$title\" by $artist on ${app.label}."
+                command.title.isNotBlank() -> "Playing \"$title\" on ${app.label}."
+                pick.song != null && pick.mood != null ->
+                    "Here is a ${pick.mood} song: $title by $artist."
+                pick.song != null -> "Playing $title by $artist on ${app.label}."
+                else -> "I started \"$title\" on ${app.label}."
+            }
         }
     }
 
