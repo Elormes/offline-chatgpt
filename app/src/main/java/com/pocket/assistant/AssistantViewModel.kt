@@ -167,7 +167,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             _busy.value = true
             try {
                 if (llm.state.value !is ModelState.Ready) {
-                    addLog("Load a model first. Open the Model tab.")
+                    addLog("Load a model first. Open Models.")
                     return@launch
                 }
                 if (!HiddenScreenBridge.connected()) {
@@ -228,7 +228,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 if (llm.state.value !is ModelState.Ready) {
-                    addLog("Load a model first. Open the Model tab.")
+                    addLog("Load a model first. Open Models.")
                     return@launch
                 }
                 val system = "You are my private phone assistant. Read the screen text and answer in one to three short sentences. " +
@@ -258,7 +258,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleQuestion(text: String) {
         if (text.isBlank()) return
         if (llm.state.value !is ModelState.Ready) {
-            _answer.value = "Load a model first. Open the Model tab."
+            _answer.value = "Load a model first. Open Models."
             return
         }
         if (_busy.value) return
