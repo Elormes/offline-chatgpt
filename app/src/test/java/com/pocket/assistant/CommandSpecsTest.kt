@@ -123,6 +123,13 @@ class CommandSpecsTest {
             )
         )
         assertEquals(
+            Command.ScreenTask("Instagram", "Open the chat with Ana and draft a DM"),
+            CommandSpecs.byId("screen_task")!!.fromArgs(
+                mapOf("app" to "Instagram", "task" to "Open the chat with Ana and draft a DM")
+            )
+        )
+        assertTrue(CommandSpecs.byId("screen_task")!!.examples.any { it.contains("Instagram") })
+        assertEquals(
             Command.NotificationReply("Ana", "on my way"),
             CommandSpecs.byId("reply_message")!!.fromArgs(
                 mapOf("target" to "Ana", "text" to "on my way")
