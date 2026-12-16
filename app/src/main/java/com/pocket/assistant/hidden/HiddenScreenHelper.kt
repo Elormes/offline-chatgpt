@@ -94,7 +94,7 @@ object HiddenScreenHelper {
         val server = try {
             ServerSocket(port, 4, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
         } catch (e: Exception) {
-            System.err.println("$TAG: cannot listen on $port: ${e.javaClass.simpleName}")
+            System.err.println("$TAG: cannot listen on $port: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
             exitProcess(3)
         }
         Thread({ serve(server, controller) }, "pocket-hidden-server").apply { isDaemon = true }.start()
