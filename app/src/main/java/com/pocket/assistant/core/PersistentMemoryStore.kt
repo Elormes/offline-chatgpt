@@ -33,24 +33,10 @@ class PersistentMemoryStore(context: Context) {
     fun recent(limit: Int = RECENT_TURNS): List<Turn> =
         readTurns().takeLast(limit.coerceIn(0, MAX_TURNS))
 
-    /** Keyword-ranked older exchanges, useful when a past topic comes back. */
+    /** Relevance-ranked older exchanges, useful when a past topic comes back. */
     @Synchronized
-    fun search(query: String, limit: Int = SEARCH_LIMIT): List<Turn> {
-        val terms = query.lowercase()
-            .split(Regex("[^\\p{L}\\p{N}]+"))
-            .filter { it.length >= 3 }
-            .toSet()
-        if (terms.isEmpty()) return emptyList()
-
-        return readTurns().map { turn ->
-            val haystack = "${turn.user} ${turn.assistant}".lowercase()
-            val score = terms.count { term -> haystack.contains(term) }
-            turn to score
-        }.filter { it.second > 0 }
-            .sortedWith(compareByDescending<Pair<Turn, Int>> { it.second }.thenByDescending { it.first.savedAt })
-            .take(limit.coerceIn(0, MAX_TURNS))
-            .map { it.first }
-    }
+    fun search(query: String, limit: Int = SEARCH_LIMIT): List<Turn> =
+        MemorySearch.rank(query, readTurns(), limit.coerceIn(0, MAX_TURNS))
 
     @Synchronized
     fun count(): Int = readTurns().size
