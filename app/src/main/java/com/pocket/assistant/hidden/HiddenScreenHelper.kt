@@ -204,7 +204,10 @@ private class Controller(val token: String) {
     }
 
     private fun ok(payload: JSONObject): JSONObject = payload.put("ok", true)
-    private fun error(code: String): JSONObject = JSONObject().put("ok", false).put("code", code)
+    private fun error(code: String, detail: String? = null): JSONObject =
+        JSONObject().put("ok", false).put("code", code).apply {
+            if (!detail.isNullOrBlank()) put("detail", detail.take(700))
+        }
 
     private fun makeDisplayManager(): DisplayManager {
         return try {
@@ -251,7 +254,7 @@ private class Controller(val token: String) {
         }
         System.err.println("PocketHidden: display failed: ${describeError(lastError)}")
         lastError?.printStackTrace()
-        return error("display") to false
+        return error("display", describeError(lastError)) to false
     }
 
     private fun describeError(error: Throwable?): String {
