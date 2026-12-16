@@ -1,10 +1,19 @@
 package com.pocket.assistant.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,8 +23,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
@@ -35,6 +46,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -56,9 +69,10 @@ fun AssistantApp(
     onStartSpeech: ((String) -> Unit) -> Unit
 ) {
     val tab by vm.tab.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val modelState by vm.modelState.collectAsStateWithLifecycle()
 
-    MaterialTheme {
+    PocketAssistantTheme(accentKey = settings.accentColor) {
         Surface(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                 Text(
@@ -80,12 +94,21 @@ fun AssistantApp(
                     TabButton("Settings", tab == 4) { vm.selectTab(4) }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
-                when (tab) {
-                    0 -> AssistantTab(vm, modelState, onStartSpeech)
-                    1 -> NotesTab(vm)
-                    2 -> CommandsTab()
-                    3 -> ModelTab(vm, modelState)
-                    else -> SettingsTab(vm)
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(180)) togetherWith
+                            fadeOut(animationSpec = tween(120))
+                    },
+                    label = "tab-content"
+                ) { selectedTab ->
+                    when (selectedTab) {
+                        0 -> AssistantTab(vm, modelState, onStartSpeech)
+                        1 -> NotesTab(vm)
+                        2 -> CommandsTab()
+                        3 -> ModelTab(vm, modelState)
+                        else -> SettingsTab(vm)
+                    }
                 }
             }
         }
@@ -383,6 +406,7 @@ private fun SettingsTab(vm: AssistantViewModel) {
     LaunchedEffect(Unit) { vm.refreshHiddenState() }
 
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        item { AccentColorCard(settings.accentColor, vm::setAccentColor) }
         item {
             Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Column(modifier = Modifier.padding(12.dp)) {
@@ -473,6 +497,36 @@ private fun SettingsTab(vm: AssistantViewModel) {
         item { MemoryCard(vm) }
         item { NotificationsCard(vm) }
         item { HiddenScreenCard(vm) }
+    }
+}
+
+
+@Composable
+private fun AccentColorCard(selectedKey: String, onSelect: (String) -> Unit) {
+    val selected = AccentOptions.firstOrNull { it.key == selectedKey } ?: AccentOptions.first()
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("Appearance", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Black stays the foundation. Choose a subtle accent for controls and highlights.", style = MaterialTheme.typography.bodySmall)
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                AccentOptions.forEach { option ->
+                    Box(
+                        modifier = Modifier.size(36.dp).clip(CircleShape).background(option.color)
+                            .then(if (option.key == selectedKey) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                            .clickable { onSelect(option.key) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (option.key == selectedKey) {
+                            Text("✓", color = if (option.key == "white" || option.key == "silver") Color.Black else Color.White, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text("Selected: ${selected.label}", style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 
