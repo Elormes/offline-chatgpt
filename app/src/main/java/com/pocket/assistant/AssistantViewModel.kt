@@ -19,6 +19,7 @@ import com.pocket.assistant.core.ModelState
 import com.pocket.assistant.core.MusicLauncher
 import com.pocket.assistant.core.NoteFile
 import com.pocket.assistant.core.NoteStore
+import com.pocket.assistant.core.PersistentMemoryStore
 import com.pocket.assistant.core.RouterReply
 import com.pocket.assistant.core.ScreenTaskRunner
 import com.pocket.assistant.core.ScreenText
