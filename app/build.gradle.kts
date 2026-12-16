@@ -12,8 +12,8 @@ android {
         applicationId = "com.pocket.assistant"
         minSdk = 24
         targetSdk = 36
-        versionCode = 15
-        versionName = "2.13"
+        versionCode = 16
+        versionName = "2.14"
         // The phone is arm64. One ABI keeps the APK and the build small.
         // Build with -PallAbis to add x86_64 for an emulator test.
         ndk {
@@ -62,6 +62,7 @@ dependencies {
     // These versions work with Android Gradle Plugin 8.13 and compileSdk 36.
     // Newer Compose and AndroidX releases need AGP 9 and compileSdk 37.
     implementation("androidx.compose.ui:ui:1.11.0")
+    implementation("androidx.compose.animation:animation:1.11.0")
     implementation("androidx.compose.foundation:foundation:1.11.0")
     implementation("androidx.compose.material3:material3:1.4.0")
 
