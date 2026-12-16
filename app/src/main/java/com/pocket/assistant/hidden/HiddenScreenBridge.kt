@@ -54,6 +54,9 @@ data class DeviceNotification(
 /** The hidden screen that the helper opened. */
 data class HiddenDisplay(val id: Int, val width: Int, val height: Int)
 
+/** A hidden-screen open attempt with a diagnostic that can be shown to the user. */
+data class HiddenOpenResult(val display: HiddenDisplay?, val error: String?)
+
 /** What happened when the helper tried to open an app on the hidden screen. */
 enum class LaunchOutcome { OK, IN_USE, FAILED }
 
@@ -175,19 +178,39 @@ object HiddenScreenBridge {
 
     // ---------- hidden screen: apps, rows, typing ----------
 
-    /** Opens the hidden screen if needed. Blocking. Returns null when ADB is not connected. */
-    fun openHidden(context: Context): HiddenDisplay? {
-        if (session == null) return null
+    /** Backwards-compatible nullable API for existing hidden-screen features. */
+    fun openHidden(context: Context): HiddenDisplay? = openHiddenDetailed(context).display
+
+    /** Opens the hidden screen and preserves the reason when Android/helper startup fails. */
+    fun openHiddenDetailed(context: Context): HiddenOpenResult {
+        if (session == null) {
+            return HiddenOpenResult(null, "The built-in ADB bridge is disconnected. Pair and connect it in AI-HUB Settings.")
+        }
         return try {
-            if (!ensureHelper(context)) return null
+            if (!ensureHelper(context)) {
+                val log = runCatching { shell("tail -n 12 $HELPER_LOG", timeoutMs = 4_000) }
+                    .getOrDefault("")
+                    .trim()
+                    .takeLast(900)
+                val detail = if (log.isBlank()) "No helper startup log was available." else log
+                return HiddenOpenResult(null, "The hidden-screen helper could not start. $detail")
+            }
             val answer = rpc(context, JSONObject().put("c", "open"))
-            if (!answer.optBoolean("ok")) return null
+            if (!answer.optBoolean("ok")) {
+                val code = answer.optString("code", "unknown")
+                val detail = answer.optString("detail").takeIf { it.isNotBlank() }
+                return HiddenOpenResult(null, "Android could not create the hidden display ($code). ${detail ?: "Check device support and available display resources."}")
+            }
             val id = answer.optInt("displayId", -1)
             val width = answer.optInt("width", 0)
             val height = answer.optInt("height", 0)
-            if (id <= 0 || width <= 0 || height <= 0) null else HiddenDisplay(id, width, height)
+            if (id <= 0 || width <= 0 || height <= 0) {
+                HiddenOpenResult(null, "The helper returned an invalid hidden-display configuration (id=$id, ${width}x$height).")
+            } else {
+                HiddenOpenResult(HiddenDisplay(id, width, height), null)
+            }
         } catch (error: Exception) {
-            null
+            HiddenOpenResult(null, "Hidden-screen bridge error: ${error.javaClass.simpleName}: ${error.message ?: "no details"}")
         }
     }
 
