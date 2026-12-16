@@ -186,7 +186,7 @@ class CommandParserTest {
         assertEquals(
             Command.ScreenTask(
                 "Instagram",
-                "Find the conversation with \\"oh🤔\\" and send the message \\"Hey, how are you?\\"."
+                "Find the conversation with oh🤔 and send the message Hey, how are you?."
             ),
             CommandParser.parse(
                 """Open Instagram, find a conversation with "oh🤔", and send them "Hey, how are you?""""
