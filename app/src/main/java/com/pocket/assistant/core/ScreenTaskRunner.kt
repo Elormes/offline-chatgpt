@@ -23,8 +23,9 @@ class ScreenTaskRunner(private val context: Context) {
         if (!HiddenScreenBridge.connected()) {
             return "Connect the hidden screen in Settings first. It needs Wireless debugging."
         }
-        val display = withContext(Dispatchers.IO) { HiddenScreenBridge.openHidden(context) }
-            ?: return "I could not open the hidden screen."
+        val openResult = withContext(Dispatchers.IO) { HiddenScreenBridge.openHiddenDetailed(context) }
+        val display = openResult.display
+            ?: return openResult.error ?: "I could not open the hidden screen."
         val outcome = withContext(Dispatchers.IO) {
             HiddenScreenBridge.launchHidden(
                 context, display, packageName, "android.intent.action.MAIN", "", emptyMap()
