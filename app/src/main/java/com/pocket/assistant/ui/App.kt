@@ -470,8 +470,37 @@ private fun SettingsTab(vm: AssistantViewModel) {
                 }
             }
         }
+        item { MemoryCard(vm) }
         item { NotificationsCard(vm) }
         item { HiddenScreenCard(vm) }
+    }
+}
+
+@Composable
+private fun MemoryCard(vm: AssistantViewModel) {
+    val count by vm.memoryCount.collectAsStateWithLifecycle()
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("AI-HUB memory", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "$count saved conversation exchanges on this device. This memory belongs to AI-HUB, " +
+                    "not to a particular model, so supported text models share it when you switch.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "Memory stays in the app's private local storage. Up to 40 recent exchanges are kept; " +
+                    "relevant older exchanges are searched and added to the context when useful. " +
+                    "Saved Notes remain separate and can be edited or deleted in the Notes tab.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { vm.clearMemory() },
+                enabled = count > 0
+            ) { Text("Clear conversation memory") }
+        }
     }
 }
 
