@@ -332,6 +332,25 @@ object CommandSpecs {
 
     private fun screenTaskCommand(raw: String): Command.ScreenTask? {
         val line = plain(raw)
+
+        // Deterministically capture the app, conversation name, and message.
+        // This keeps multi-step app requests out of ordinary chat when the
+        // small intent model returns malformed JSON or declines the route.
+        val conversationMessage = Regex(
+            """(?i)^open\s+(.+?),\s*(?:find|open)\s+(?:a\s+|the\s+)?conversation\s+with\s+["“](.+?)["”],?\s*(?:and\s+)?send\s+(?:them|a message)\s+["“](.+?)["”]$"""
+        ).find(line)
+        if (conversationMessage != null) {
+            val app = conversationMessage.groupValues[1].trim()
+            val target = conversationMessage.groupValues[2].trim()
+            val message = conversationMessage.groupValues[3].trim()
+            if (app.isNotEmpty() && target.isNotEmpty() && message.isNotEmpty()) {
+                return Command.ScreenTask(
+                    app,
+                    "Find the conversation with $target and send the message $message."
+                )
+            }
+        }
+
         if (Regex("""(?i)^(?:play|shuffle|start)\s+(?:my\s+)?liked\s+songs(?:\s+(?:on\s+shuffle|shuffled|shuffle))?$""").matches(line)) {
             return Command.ScreenTask("", "Open Liked Songs and start shuffle play.")
         }
