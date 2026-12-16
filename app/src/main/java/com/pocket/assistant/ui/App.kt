@@ -1,17 +1,15 @@
 package com.pocket.assistant.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,19 +29,24 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.DrawerValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -54,13 +57,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocket.assistant.AssistantViewModel
-import com.pocket.assistant.core.CommandSpecs
 import com.pocket.assistant.core.Llm
 import com.pocket.assistant.core.ModelState
 import com.pocket.assistant.core.MusicLauncher
-import com.pocket.assistant.core.NoteFile
 import com.pocket.assistant.hidden.HiddenScreenBridge
 
 @Composable
@@ -71,57 +73,121 @@ fun AssistantApp(
     val tab by vm.tab.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val modelState by vm.modelState.collectAsStateWithLifecycle()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val selectedTab = tab.coerceIn(0, 3)
+    val screenTitle = when (selectedTab) {
+        0 -> "Assistant"
+        1 -> "Models"
+        2 -> "Connected Apps"
+        else -> "Settings"
+    }
 
     PocketAssistantTheme(accentKey = settings.accentColor) {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
-                Text(
-                    text = "Pocket Assistant",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 8.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TabButton("Assistant", tab == 0) { vm.selectTab(0) }
-                    TabButton("Notes", tab == 1) { vm.selectTab(1) }
-                    TabButton("Commands", tab == 2) { vm.selectTab(2) }
-                    TabButton("Model", tab == 3) { vm.selectTab(3) }
-                    TabButton("Settings", tab == 4) { vm.selectTab(4) }
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = true,
+            drawerContent = {
+                ModalDrawerSheet {
+                    Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+                        Text("OFFLINE", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("Your personal assistant", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(24.dp))
+                        TextButton(
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                vm.selectTab(0)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("+   New conversation", modifier = Modifier.fillMaxWidth()) }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("WORKSPACE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
+                        NavigationDrawerItem(
+                            label = { Text("Assistant") },
+                            selected = selectedTab == 0,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                vm.selectTab(0)
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("MANAGE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp, top = 8.dp))
+                        NavigationDrawerItem(
+                            label = { Text("Models") },
+                            selected = selectedTab == 1,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                vm.selectTab(1)
+                            }
+                        )
+                        NavigationDrawerItem(
+                            label = { Text("Connected Apps") },
+                            selected = selectedTab == 2,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                vm.selectTab(2)
+                            }
+                        )
+                        NavigationDrawerItem(
+                            label = { Text("Settings") },
+                            selected = selectedTab == 3,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                vm.selectTab(3)
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Text("Private by design", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
+                    }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                AnimatedContent(
-                    targetState = tab,
-                    transitionSpec = {
-                        fadeIn(animationSpec = tween(180)) togetherWith
-                            fadeOut(animationSpec = tween(120))
-                    },
-                    label = "tab-content"
-                ) { selectedTab ->
-                    when (selectedTab) {
-                        0 -> AssistantTab(vm, modelState, onStartSpeech)
-                        1 -> NotesTab(vm)
-                        2 -> CommandsTab()
-                        3 -> ModelTab(vm, modelState)
-                        else -> SettingsTab(vm)
+            }
+        ) {
+            Surface(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Text("☰", style = MaterialTheme.typography.headlineSmall)
+                        }
+                        Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+                            Text(screenTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text("OFFLINE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(
+                            when (modelState) {
+                                is ModelState.Ready -> "READY"
+                                is ModelState.Downloading, is ModelState.Loading -> "BUSY"
+                                is ModelState.Error -> "ERROR"
+                                ModelState.Idle -> "LOCAL"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                    }
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        modifier = Modifier.weight(1f),
+                        transitionSpec = {
+                            (fadeIn(animationSpec = tween(180)) +
+                                slideInHorizontally(animationSpec = tween(220), initialOffsetX = { it / 14 })) togetherWith
+                                (fadeOut(animationSpec = tween(120)) +
+                                    slideOutHorizontally(animationSpec = tween(180), targetOffsetX = { -it / 18 }))
+                        },
+                        label = "screen-transition"
+                    ) { destination ->
+                        when (destination) {
+                            0 -> AssistantTab(vm, modelState, onStartSpeech)
+                            1 -> ModelTab(vm, modelState)
+                            2 -> ConnectedAppsTab(vm)
+                            else -> SettingsTab(vm)
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TabButton(label: String, selected: Boolean, onClick: () -> Unit) {
-    val padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-    if (selected) {
-        Button(onClick = onClick, contentPadding = padding) { Text(label) }
-    } else {
-        OutlinedButton(onClick = onClick, contentPadding = padding) { Text(label) }
     }
 }
 
@@ -218,76 +284,6 @@ private fun StatusLine(state: ModelState) {
 }
 
 @Composable
-private fun NotesTab(vm: AssistantViewModel) {
-    val notes by vm.noteList.collectAsStateWithLifecycle()
-    var draft by remember { mutableStateOf("") }
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) vm.importNote(uri)
-    }
-
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        Text(
-            text = if (notes.size == 1) "1 note on this phone" else "${notes.size} notes on this phone",
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("New note") },
-                maxLines = 4
-            )
-            Button(
-                onClick = {
-                    vm.addNote(draft)
-                    draft = ""
-                },
-                enabled = draft.isNotBlank()
-            ) { Text("Save") }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = { picker.launch(arrayOf("text/plain")) },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Import a .txt file") }
-        Spacer(modifier = Modifier.height(12.dp))
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(notes, key = { it.name }) { note ->
-                NoteRow(note) { vm.deleteNote(note.name) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NoteRow(note: NoteFile, onDelete: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = note.name,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                TextButton(onClick = onDelete) { Text("Delete") }
-            }
-            Text(
-                text = note.text.take(200),
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-    }
-}
-
-@Composable
 private fun ModelTab(vm: AssistantViewModel, modelState: ModelState) {
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         item {
@@ -368,29 +364,39 @@ private fun ModelCard(option: Llm.Option, state: ModelState, vm: AssistantViewMo
 }
 
 @Composable
-private fun CommandsTab() {
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+private fun ConnectedAppsTab(vm: AssistantViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
-            Text(
-                text = "${CommandSpecs.all.size} commands",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "Gemma reads this same list. To add a command later, add one entry in CommandSpecs.kt.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+            Text("Apps that work with your assistant, in one place.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
         }
-        items(CommandSpecs.all) { spec ->
-            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(spec.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(spec.detail, style = MaterialTheme.typography.bodySmall)
-                    spec.examples.firstOrNull()?.let {
-                        Text("Say: \"$it\"", style = MaterialTheme.typography.bodySmall)
-                    }
+        item {
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Gmail", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(if (settings.gmailReady) "Connected as ${settings.gmailUser}" else "Not connected", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Email actions are available to the assistant when Gmail is configured.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    TextButton(onClick = { vm.selectTab(3) }) { Text("Manage in Settings") }
                 }
             }
+        }
+        item {
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Music apps", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val selectedApp = MusicLauncher.APPS.firstOrNull { it.key == settings.musicApp }
+                    Text(if (settings.musicApp == "auto") "Automatic app selection" else selectedApp?.label ?: "Built-in player", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val installedCount = MusicLauncher.APPS.count { MusicLauncher.isInstalled(context, it) }
+                    Text("$installedCount supported music apps available on this phone", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    TextButton(onClick = { vm.selectTab(3) }) { Text("Manage in Settings") }
+                }
+            }
+        }
+        item {
+            Text("Dedicated connection controls and more integrations are coming in the next stage.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
         }
     }
 }
