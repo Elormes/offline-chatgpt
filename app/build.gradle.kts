@@ -12,8 +12,8 @@ android {
         applicationId = "com.pocket.assistant"
         minSdk = 24
         targetSdk = 36
-        versionCode = 18
-        versionName = "2.15.2"
+        versionCode = 19
+        versionName = "2.15.3"
         // The phone is arm64. One ABI keeps the APK and the build small.
         // Build with -PallAbis to add x86_64 for an emulator test.
         ndk {

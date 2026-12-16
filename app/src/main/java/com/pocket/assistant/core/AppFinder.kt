@@ -13,9 +13,8 @@ object AppFinder {
             runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
         }
 
-    fun find(context: Context, name: String): App? {
-        val wanted = name.lowercase().trim()
-        if (wanted.isEmpty()) return null
+    /** Launchable apps visible to Android's package-visibility rules. */
+    fun installedApps(context: Context): List<App> {
         val pm = context.packageManager
         val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val activities = try {
@@ -23,11 +22,17 @@ object AppFinder {
         } catch (error: Exception) {
             emptyList()
         }
-        val apps = activities.mapNotNull { info ->
+        return activities.mapNotNull { info ->
             val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
             val label = info.loadLabel(pm).toString()
             App(label, pkg)
         }.distinctBy { it.packageName }
+    }
+
+    fun find(context: Context, name: String): App? {
+        val wanted = name.lowercase().trim()
+        if (wanted.isEmpty()) return null
+        val apps = installedApps(context)
         val aliases = when {
             wanted.contains("whatsapp") -> listOf("whatsapp", "com.whatsapp", "com.whatsapp.w4b")
             wanted.contains("spotify") -> listOf("spotify", "com.spotify.music")

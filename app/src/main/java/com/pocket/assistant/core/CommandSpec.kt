@@ -408,9 +408,13 @@ object CommandSpecs {
         CommandSpec(
             id = "screen_task",
             title = "Do a task in an app",
-            detail = "Do a multi-step task in another app on the hidden screen. Use this only when the user asks to do something inside an app that no other command can do. Fields: app (the app name) and task (what to do in simple words).",
+            detail = "Do a multi-step task inside any installed app on AI-HUB's hidden virtual screen using its built-in ADB bridge. Use this when the user asks to navigate or perform actions inside an app and no more specific command fits. This does not require a separate OAuth connector. Fields: app (the installed app name) and task (what to do in simple words).",
             fields = listOf("app", "task"),
-            examples = listOf("play my liked songs on shuffle", "send a WhatsApp to Ana saying I am late"),
+            examples = listOf(
+                "open Instagram and send a DM to Ana saying I am running late",
+                "send a WhatsApp to Ana saying I am late",
+                "play my liked songs on shuffle"
+            ),
             fromText = { text -> screenTaskCommand(text) },
             fromArgs = { fields ->
                 val task = fields["task"]?.trim().orEmpty()
