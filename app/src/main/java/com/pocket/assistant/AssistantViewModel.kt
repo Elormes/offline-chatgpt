@@ -513,6 +513,13 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setAccentColor(key: String) {
+        val safeKey = key.takeIf { candidate ->
+            candidate in setOf("white", "silver", "blue", "violet", "green", "amber")
+        } ?: "white"
+        updateSettings(_settings.value.copy(accentColor = safeKey))
+    }
+
     fun setMusicApp(key: String) {
         updateSettings(_settings.value.copy(musicApp = key))
         val label = if (key == "auto") "Auto" else MusicLauncher.byKey(key).label
