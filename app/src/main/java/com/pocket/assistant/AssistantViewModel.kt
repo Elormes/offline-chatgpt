@@ -90,7 +90,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectTab(index: Int) {
-        _tab.value = index.coerceIn(0, 4)
+        _tab.value = index.coerceIn(0, 3)
     }
 
     /** Loads the model that was loaded last time, so the user can ask at once. */
@@ -145,16 +145,19 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun openTab(name: String) {
-        val index = when (name.lowercase()) {
-            "notes" -> 1
-            "commands" -> 2
-            "model" -> 3
-            "settings" -> 4
+        val destination = name.lowercase()
+        val index = when (destination) {
+            "model", "models" -> 1
+            "apps", "connected apps", "integrations" -> 2
+            "settings" -> 3
             else -> 0
         }
         _tab.value = index
-        if (name.lowercase() == "notes") addLog("Notes tab is open. Type the note and tap Save.")
-        else addLog("Opened the $name tab.")
+        when (destination) {
+            "notes" -> addLog("Notes no longer has a separate screen. Existing note data remains stored on this phone.")
+            "commands" -> addLog("Commands run directly through the assistant. There is no separate commands screen.")
+            else -> addLog("Opened the $name screen.")
+        }
     }
 
     /** Runs a multi-step task in an app on the hidden screen, with Gemma as the driver. */
