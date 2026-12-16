@@ -346,7 +346,7 @@ object CommandSpecs {
             if (app.isNotEmpty() && target.isNotEmpty() && message.isNotEmpty()) {
                 return Command.ScreenTask(
                     app,
-                    "Find the conversation with \\"$target\\" and send the message \\"$message\\"."
+                    "Find the conversation with $target and send the message $message."
                 )
             }
         }
