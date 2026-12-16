@@ -390,6 +390,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("Rules:")
             appendLine("- Answer with one JSON object only. No other words.")
             appendLine("- Use only the ids from the list.")
+            appendLine("- Decide whether the sentence clearly asks for one of these actions, or is ordinary conversation / unclear.")
+            appendLine("- For an actionable request, include confidence as a number from 0.0 to 1.0 describing how clearly the intent and required fields are supported by the user sentence.")
+            appendLine("- Use confidence below 0.65 when the action or an important field is ambiguous. Do not guess missing names, targets, message text, or settings.")
+            appendLine("- For ordinary conversation or unclear intent, use {\"id\":\"none\",\"confidence\":1.0}.")
             appendLine("- Pick the command that best fits what the user wants to do.")
             appendLine("- Fill every field that the user clearly gave. Keep the user's own words for app names.")
             appendLine("- If the user names a music app, put that name in the app field of play.")
@@ -408,6 +412,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         val fields = RouterReply.parse(raw) ?: return Routed.Broken
         val id = fields["id"]?.trim()?.lowercase().orEmpty()
         if (id.isEmpty() || id == "none") return Routed.Unclear
+        if (!IntentConfidence.canExecute(fields)) return Routed.Unclear
         val spec = CommandSpecs.byId(id) ?: return Routed.Unclear
         val command = spec.fromArgs(fields) ?: return Routed.Unclear
         return Routed.Pick(command)
