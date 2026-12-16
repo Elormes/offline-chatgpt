@@ -37,12 +37,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 
+data class ChatMessage(val id: Long, val isUser: Boolean, val text: String)
+
 class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     private val notes = NoteStore(app)
     private val runner = CommandRunner(app, notes)
     private val memory = PersistentMemoryStore(app)
     val llm = Llm(app)
+
+    private var nextChatMessageId = 0L
+    private val _chatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val chatMessages: StateFlow<List<ChatMessage>> = _chatMessages.asStateFlow()
 
     private val _answer = MutableStateFlow("")
     val answer: StateFlow<String> = _answer.asStateFlow()
@@ -89,6 +95,23 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         refreshNotificationState()
     }
 
+    fun submitChat(text: String) {
+        val message = text.trim()
+        if (message.isBlank()) return
+        appendChatMessage(true, message)
+        submit(message)
+    }
+
+    fun newConversation() {
+        _chatMessages.value = emptyList()
+        _answer.value = ""
+    }
+
+    private fun appendChatMessage(isUser: Boolean, text: String) {
+        if (text.isBlank()) return
+        _chatMessages.value = _chatMessages.value + ChatMessage(++nextChatMessageId, isUser, text)
+    }
+
     fun selectTab(index: Int) {
         _tab.value = index.coerceIn(0, 3)
     }
@@ -127,10 +150,12 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             notes.add(command.text)
             refreshNotes()
             addLog("Note saved.")
+            appendChatMessage(false, "Saved to Notes.")
             return
         }
         if (command is Command.OpenTab) {
             openTab(command.name)
+            appendChatMessage(false, "Opened ${command.name}.")
             return
         }
         if (command is Command.ScreenTask) {
@@ -198,8 +223,11 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                     llm.answer(prompt, SCREEN_AGENT_SYSTEM, temperature = 0.1)
                 }
                 addLog(result)
+                appendChatMessage(false, result)
             } catch (e: Exception) {
-                addLog("Screen task failed: ${e.message ?: "unknown error"}")
+                val failure = "Screen task failed: ${e.message ?: "unknown error"}"
+                addLog(failure)
+                appendChatMessage(false, failure)
             } finally {
                 _busy.value = false
             }
@@ -234,7 +262,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 val system = "You are my private phone assistant. Read the screen text and answer in one to three short sentences. " +
                     "Use simple English. If the answer is not in the text, say that you do not see it."
                 val prompt = "Screen text:\n$screenText\n\nQuestion: $question"
-                _answer.value = llm.answer(prompt, system)
+                val response = llm.answer(prompt, system)
+                _answer.value = response
+                appendChatMessage(false, response)
                 addLog("Answered.")
             } catch (e: Exception) {
                 addLog("Screen read failed: ${e.message ?: "unknown error"}")
@@ -248,6 +278,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val line = withContext(Dispatchers.IO) { runner.run(command) }
             addLog(line)
+            appendChatMessage(false, line)
         }
     }
 
@@ -258,7 +289,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleQuestion(text: String) {
         if (text.isBlank()) return
         if (llm.state.value !is ModelState.Ready) {
-            _answer.value = "Load a model first. Open Models."
+            val message = "Load a model first. Open Models."
+            _answer.value = message
+            appendChatMessage(false, message)
             return
         }
         if (_busy.value) return
@@ -272,7 +305,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                     Routed.Broken -> fallbackToKeywords(text)
                 }
             } catch (e: Exception) {
-                _answer.value = "Error: ${e.message}"
+                val failure = "Error: ${e.message}"
+                _answer.value = failure
+                appendChatMessage(false, failure)
             } finally {
                 _busy.value = false
             }
@@ -371,6 +406,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         }
         val response = llm.answer(prompt, PERSONALITY_SYSTEM, temperature = 0.75)
         _answer.value = response
+        appendChatMessage(false, response)
         memory.add(question, response)
         refreshMemoryCount()
         addLog("Answered.")

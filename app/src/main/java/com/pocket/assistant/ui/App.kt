@@ -1,12 +1,15 @@
 package com.pocket.assistant.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,12 +22,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -97,10 +105,11 @@ fun AssistantApp(
                         TextButton(
                             onClick = {
                                 scope.launch { drawerState.close() }
+                                vm.newConversation()
                                 vm.selectTab(0)
                             },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("+   Assistant home", modifier = Modifier.fillMaxWidth()) }
+                        ) { Text("+   New conversation", modifier = Modifier.fillMaxWidth()) }
                         Spacer(modifier = Modifier.height(12.dp))
                         Text("WORKSPACE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
                         NavigationDrawerItem(
@@ -199,62 +208,127 @@ private fun AssistantTab(
     onStartSpeech: ((String) -> Unit) -> Unit
 ) {
     var input by remember { mutableStateOf("") }
-    val answer by vm.answer.collectAsStateWithLifecycle()
+    val messages by vm.chatMessages.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val log by vm.log.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        StatusLine(modelState)
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Type a command or a question") },
-                maxLines = 3
-            )
-            Button(
-                onClick = {
-                    vm.submit(input)
-                    input = ""
-                },
-                enabled = input.isNotBlank()
-            ) { Text("Go") }
+    LaunchedEffect(messages.size, busy) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        if (messages.isEmpty()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp)
+                ) {
+                    Text("What can I help with?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Text("Ask anything, or tell me what you want your phone to do.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = { input = "Tell me something interesting about space." }) { Text("Explore an idea") }
+                    OutlinedButton(onClick = { input = "What can you help me do on this phone?" }) { Text("Explore phone actions") }
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(vertical = 14.dp)
+            ) {
+                items(messages, key = { it.id }) { message ->
+                    AnimatedVisibility(visible = true, enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 5 }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start
+                        ) {
+                            Surface(
+                                color = if (message.isUser) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(
+                                    topStart = 20.dp, topEnd = 20.dp,
+                                    bottomEnd = if (message.isUser) 6.dp else 20.dp,
+                                    bottomStart = if (message.isUser) 20.dp else 6.dp
+                                ),
+                                border = if (message.isUser) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.widthIn(max = 320.dp).animateContentSize()
+                            ) {
+                                Text(message.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                            }
+                        }
+                    }
+                }
+                item {
+                    AnimatedVisibility(visible = busy, enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 3 }) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text("Thinking", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                        }
+                    }
+                }
+            }
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Button(
-            onClick = { onStartSpeech { spoken -> vm.submit(spoken) } },
-            modifier = Modifier.fillMaxWidth().height(56.dp)
-        ) {
-            Text("Speak", style = MaterialTheme.typography.titleMedium)
-        }
-        if (busy) {
-            Spacer(modifier = Modifier.height(8.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-        if (answer.isNotBlank() || busy) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
+
+        if (modelState !is ModelState.Ready) {
+            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Text(
-                    text = if (answer.isBlank()) "Thinking..." else answer,
-                    modifier = Modifier.padding(12.dp),
-                    style = MaterialTheme.typography.bodyLarge
+                    when (modelState) {
+                        ModelState.Idle -> "No model loaded  ·  Open Models"
+                        is ModelState.Downloading -> "Downloading model  ·  ${modelState.doneMb} / ${modelState.totalMb} MB"
+                        is ModelState.Loading -> "Loading your model…"
+                        is ModelState.Error -> modelState.message
+                        is ModelState.Ready -> ""
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                 )
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
-        Text("Recent", style = MaterialTheme.typography.labelLarge)
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(log) { line ->
-                Text(
-                    text = line,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    style = MaterialTheme.typography.bodyMedium
+
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(26.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth().animateContentSize()
+        ) {
+            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Message your assistant") },
+                    maxLines = 5,
+                    shape = RoundedCornerShape(20.dp),
+                    singleLine = false
                 )
+                Spacer(modifier = Modifier.width(6.dp))
+                Button(
+                    onClick = {
+                        val message = input.trim()
+                        if (message.isNotEmpty()) {
+                            vm.submitChat(message)
+                            input = ""
+                        }
+                    },
+                    enabled = input.isNotBlank() && !busy,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(48.dp).padding(bottom = 2.dp)
+                ) { Text("↑", style = MaterialTheme.typography.headlineSmall) }
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { onStartSpeech { spoken -> vm.submitChat(spoken) } }, enabled = !busy) {
+                Text("Tap to speak", style = MaterialTheme.typography.labelMedium)
+            }
+            if (messages.isNotEmpty()) {
+                Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { vm.newConversation() }) { Text("New chat", style = MaterialTheme.typography.labelMedium) }
             }
         }
     }
