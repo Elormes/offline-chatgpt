@@ -14,6 +14,7 @@ import com.pocket.assistant.core.CommandRunner
 import com.pocket.assistant.core.ConversationMemory
 import com.pocket.assistant.core.CommandSpecs
 import com.pocket.assistant.core.GmailClient
+import com.pocket.assistant.core.IntentConfidence
 import com.pocket.assistant.core.Llm
 import com.pocket.assistant.core.ModelState
 import com.pocket.assistant.core.MusicLauncher
