@@ -99,7 +99,7 @@ fun AssistantApp(
                                 vm.selectTab(0)
                             },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("+   New conversation", modifier = Modifier.fillMaxWidth()) }
+                        ) { Text("+   Assistant home", modifier = Modifier.fillMaxWidth()) }
                         Spacer(modifier = Modifier.height(12.dp))
                         Text("WORKSPACE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
                         NavigationDrawerItem(
