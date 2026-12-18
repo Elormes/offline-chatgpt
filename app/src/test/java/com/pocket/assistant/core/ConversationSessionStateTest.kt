@@ -44,4 +44,25 @@ class ConversationSessionStateTest {
     fun rejectsUnboundedLimit() {
         ConversationSessionState.idle().start("Maya", "com.example.chat", ConversationMode.AUTO_REPLY, 21)
     }
+
+    @Test fun notificationMatchingRequiresExactAppAndTitle() {
+        assertTrue(matchesConversationNotification(
+            "com.example.chat", "Maya", "com.example.chat", "maya"
+        ))
+        assertFalse(matchesConversationNotification(
+            "com.example.other", "Maya", "com.example.chat", "Maya"
+        ))
+        assertFalse(matchesConversationNotification(
+            "com.example.chat", "Maya's group", "com.example.chat", "Maya"
+        ))
+        assertFalse(matchesConversationNotification(
+            "com.example.chat", "A message mentioning Maya", "com.example.chat", "Maya"
+        ))
+    }
+
+    @Test fun notificationMatchingRejectsBlankTarget() {
+        assertFalse(matchesConversationNotification(
+            "com.example.chat", "Maya", "com.example.chat", " "
+        ))
+    }
 }
