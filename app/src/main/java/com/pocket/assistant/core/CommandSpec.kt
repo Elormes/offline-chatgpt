@@ -333,6 +333,31 @@ object CommandSpecs {
     private fun screenTaskCommand(raw: String): Command.ScreenTask? {
         val line = plain(raw)
 
+        // Natural-language direct messages: open Instagram and text Alex: "Hi".
+        val naturalMessage = Regex(
+            """(?i)^open\s+(.+?)\s+and\s+(?:text|message|dm)\s+(.+?)\s+(?::|\bsaying\b|\bwith\b)\s*["“]?(.+?)["”]?$"""
+        ).find(line)
+        if (naturalMessage != null) {
+            val app = naturalMessage.groupValues[1].trim()
+            val target = naturalMessage.groupValues[2].trim().trim('"', '“', '”')
+            val message = naturalMessage.groupValues[3].trim().trim('"', '“', '”')
+            if (app.isNotBlank() && target.isNotBlank() && message.isNotBlank()) {
+                return Command.ScreenTask(app, "Find the conversation with $target and send the message: $message")
+            }
+        }
+
+        // Start the notification-backed conversation session without package setup.
+        val session = Regex(
+            """(?i)^(?:start|have|begin)\s+(?:a\s+)?conversation\s+with\s+(.+?)\s+(?:on|in|using)\s+(.+?)$"""
+        ).find(line)
+        if (session != null) {
+            val target = session.groupValues[1].trim().trim('"', '“', '”')
+            val app = session.groupValues[2].trim()
+            if (target.isNotBlank() && app.isNotBlank()) {
+                return Command.StartConversation(app, target)
+            }
+        }
+
         // Deterministically capture the app, conversation name, and message.
         // This keeps multi-step app requests out of ordinary chat when the
         // small intent model returns malformed JSON or declines the route.
