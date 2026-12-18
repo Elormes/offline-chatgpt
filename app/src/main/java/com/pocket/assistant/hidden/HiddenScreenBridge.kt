@@ -574,35 +574,81 @@ object HiddenScreenBridge {
         }
     }
 
+    @Volatile
+    private var helperStartError: String = ""
+
     @Synchronized
     private fun ensureHelper(context: Context): Boolean {
-        if (pingHelper(context)) return true
+        helperStartError = ""
+        val firstProbe = probeHelper(context)
+        if (firstProbe?.optBoolean("ok") == true) return true
+
+        // Identify our own helper before starting anything on the fixed port.
+        val helperPids = helperProcessIds()
+        val portListening = isHelperPortListening()
+        if (firstProbe?.optString("code") == "auth" && helperPids.isNotEmpty()) {
+            // Only terminate a process whose command line proves it is our helper
+            // listening on the configured port. Never kill an unknown port owner.
+            helperPids.forEach { pid -> runCatching { shell("kill -TERM $pid", timeoutMs = 2_000) } }
+            repeat(12) {
+                Thread.sleep(250)
+                if (!isHelperPortListening()) return@repeat
+            }
+        } else if (helperPids.isNotEmpty()) {
+            repeat(12) {
+                Thread.sleep(250)
+                if (probeHelper(context)?.optBoolean("ok") == true) return true
+            }
+            helperStartError = "The AI-HUB helper process already exists on port $HELPER_PORT but is not responding. Reconnect the built-in ADB bridge and retry."
+            return false
+        } else if (portListening) {
+            helperStartError = "Port $HELPER_PORT is occupied by a process that is not the AI-HUB helper. No process was stopped."
+            return false
+        }
+
+        if (isHelperPortListening()) {
+            helperStartError = "Port $HELPER_PORT is still occupied. AI-HUB did not start a duplicate helper."
+            return false
+        }
+
         val token = token(context)
-        // Start the helper from our own APK with the shell user's rights.
-        val command = "APK=\$(/system/bin/pm path " + context.packageName + " | cut -d: -f2); " +
-            "CLASSPATH=\$APK nohup /system/bin/app_process /system/bin " + HELPER_CLASS +
+        val command = "APK=\\$(/system/bin/pm path " + context.packageName + " | cut -d: -f2); " +
+            "CLASSPATH=\\$APK nohup /system/bin/app_process /system/bin " + HELPER_CLASS +
             " --port=" + HELPER_PORT + " --token=" + token +
             " > " + HELPER_LOG + " 2>&1 < /dev/null &"
         try {
             shell(command, timeoutMs = 10_000)
         } catch (error: Exception) {
+            helperStartError = "Could not launch the hidden-screen helper: ${error.message ?: error.javaClass.simpleName}"
             return false
         }
-        for (index in 0 until 20) {
+        repeat(20) {
             Thread.sleep(350)
-            if (pingHelper(context)) return true
+            if (probeHelper(context)?.optBoolean("ok") == true) return true
         }
+        val log = runCatching { shell("tail -n 8 $HELPER_LOG", timeoutMs = 3_000) }.getOrDefault("").trim().takeLast(500)
+        helperStartError = "The hidden-screen helper did not become ready on port $HELPER_PORT." + if (log.isBlank()) "" else " $log"
         return false
     }
 
-    private fun pingHelper(context: Context): Boolean {
-        return try {
-            rpc(context, JSONObject().put("c", "ping"), timeoutMs = 1_500).optBoolean("ok")
-        } catch (error: Exception) {
-            false
-        }
+    private fun probeHelper(context: Context): JSONObject? = try {
+        rpc(context, JSONObject().put("c", "ping"), timeoutMs = 1_500)
+    } catch (error: Exception) {
+        null
     }
 
+    private fun helperProcessIds(): List<Int> {
+        val output = runCatching { shell("ps -A", timeoutMs = 3_000) }.getOrDefault("")
+        return output.lineSequence().mapNotNull { line ->
+            if (!line.contains(HELPER_CLASS) || !line.contains("--port=$HELPER_PORT")) return@mapNotNull null
+            line.trim().split(Regex("\\s+")).firstOrNull()?.toIntOrNull()
+        }.distinct().toList()
+    }
+
+    private fun isHelperPortListening(): Boolean {
+        val output = runCatching { shell("grep -i 0100007F:B9FD /proc/net/tcp", timeoutMs = 3_000) }.getOrDefault("")
+        return output.lineSequence().any { it.contains(" 0A ") }
+    }
     @Synchronized
     private fun shell(command: String, timeoutMs: Int = 15_000): String {
         val current = session ?: throw IOException("not connected")
