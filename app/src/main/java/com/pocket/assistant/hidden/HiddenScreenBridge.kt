@@ -638,7 +638,7 @@ object HiddenScreenBridge {
     }
 
     private fun helperProcessIds(): List<Int> {
-        val output = runCatching { shell("ps -A", timeoutMs = 3_000) }.getOrDefault("")
+        val output = runCatching { shell("ps -A -o PID,ARGS", timeoutMs = 3_000) }.getOrDefault("")
         return output.lineSequence().mapNotNull { line ->
             if (!line.contains(HELPER_CLASS) || !line.contains("--port=$HELPER_PORT")) return@mapNotNull null
             line.trim().split(Regex("\\s+")).firstOrNull()?.toIntOrNull()
