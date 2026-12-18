@@ -15,7 +15,9 @@ data class PhoneNotification(
     val pkg: String,
     val title: String,
     val text: String,
-    val time: Long
+    val time: Long,
+    /** Android's stable key for this exact active notification. */
+    val notificationKey: String
 )
 
 /** Result of a reply through a notification. */
@@ -66,12 +68,54 @@ object NotificationStore {
             val app = runCatching {
                 pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString()
             }.getOrDefault(sbn.packageName)
-            out += PhoneNotification(app, sbn.packageName, title, text, sbn.postTime)
+            out += PhoneNotification(app, sbn.packageName, title, text, sbn.postTime, sbn.key)
         }
         return out
             .sortedByDescending { it.time }
             .distinctBy { it.pkg to (it.title + "|" + it.text) }
             .take(12)
+    }
+
+    /**
+     * Replies only through the exact notification that was reviewed. Never searches
+     * by contact-name substring, because that can select a different conversation.
+     */
+    fun replyToNotification(
+        context: Context,
+        notificationKey: String,
+        expectedPackage: String,
+        text: String
+    ): ReplyResult {
+        if (!hasAccess(context)) return ReplyResult.NoAccess
+        if (notificationKey.isBlank() || expectedPackage.isBlank()) return ReplyResult.NoMatch
+        val raw = PocketNotificationListener.active()
+        if (raw == null) {
+            requestRebind(context)
+            return ReplyResult.NoMatch
+        }
+        val sbn = raw.firstOrNull {
+            it.key == notificationKey && it.packageName == expectedPackage &&
+                it.packageName != context.packageName &&
+                it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
+        } ?: return ReplyResult.NoMatch
+        val notification = sbn.notification ?: return ReplyResult.NoMatch
+        val actions = notification.actions.orEmpty()
+        for (action in actions) {
+            val inputs = action.remoteInputs ?: continue
+            val input = inputs.firstOrNull { it.allowFreeFormInput } ?: inputs.firstOrNull() ?: continue
+            val pendingIntent = action.actionIntent ?: continue
+            return try {
+                val fillIn = Intent()
+                val bundle = Bundle()
+                bundle.putCharSequence(input.resultKey, text)
+                RemoteInput.addResultsToIntent(arrayOf(input), fillIn, bundle)
+                pendingIntent.send(context, 0, fillIn)
+                ReplyResult.Sent
+            } catch (error: Exception) {
+                ReplyResult.Failed
+            }
+        }
+        return ReplyResult.NoReplyAction
     }
 
     fun reply(context: Context, target: String, text: String, packageName: String? = null): ReplyResult {
