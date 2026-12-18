@@ -350,8 +350,12 @@ private class Controller(val token: String) {
                 extras[key] = extraJson.optString(key)
             }
         }
-        val started = startActivity(id, action, uri, pkg, extras)
-        return if (started) ok(JSONObject().put("displayId", id)) to false else error("start_failed") to false
+        val launchError = startActivity(id, action, uri, pkg, extras)
+        return if (launchError == null) {
+            ok(JSONObject().put("displayId", id)) to false
+        } else {
+            error("start_failed", launchError) to false
+        }
     }
 
     private fun activityTaskManager(): Any? = runCatching {
@@ -409,7 +413,7 @@ private class Controller(val token: String) {
         uri: String,
         pkg: String,
         extras: Map<String, String> = emptyMap()
-    ): Boolean {
+    ): String? {
         val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (pkg.isNotBlank()) intent.setPackage(pkg)
         if (action == Intent.ACTION_MAIN) intent.addCategory(Intent.CATEGORY_LAUNCHER)
@@ -428,7 +432,7 @@ private class Controller(val token: String) {
                         atm, null, "com.android.shell", null, intent, null, null, null,
                         0, 0, null, options.toBundle(), -2
                     ) as? Int
-                    if (result != null && result >= 0) return true
+                    if (result != null && result >= 0) return null
                 }
             }
         } catch (e: Throwable) {
@@ -455,10 +459,11 @@ private class Controller(val token: String) {
         args += listOf("-f", "0x10000000")
         val (code, output) = run(args, 12_000)
         if (code != 0 || output.contains("Error") || output.contains("Exception")) {
-            System.err.println("PocketHidden: am start failed ($code): ${output.take(300)}")
-            return false
+            val detail = "am start failed ($code): ${output.trim().take(500)}"
+            System.err.println("PocketHidden: $detail")
+            return detail
         }
-        return true
+        return null
     }
 
     private fun dump(request: JSONObject): Pair<JSONObject, Boolean> {
