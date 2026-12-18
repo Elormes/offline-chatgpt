@@ -115,6 +115,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     val conversationReviewItem: StateFlow<ConversationReviewItem?> = _conversationReviewItem.asStateFlow()
 
     private var conversationJob: Job? = null
+    private var conversationApprovalJob: Job? = null
     private val seenConversationMessages = LinkedHashSet<String>()
     private val conversationTurns = ArrayDeque<String>()
 
@@ -225,7 +226,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             "You help the user draft transparent, respectful messages. Keep replies natural and age-appropriate. Never send sensitive or consequential content automatically.",
             temperature = 0.75
         ).trim()
-        if (reply.isBlank() || reply == "REVIEW_REQUIRED") {
+        val currentSession = _conversationSession.value
+        if (!currentSession.active || currentSession.target != target ||
+            currentSession.packageName != notification.pkg) return null
+        if (reply.isBlank() || reply.equals("REVIEW_REQUIRED", ignoreCase = true)) {
             _conversationReviewItem.value = ConversationReviewItem(
                 target = target,
                 packageName = notification.pkg,
@@ -242,12 +246,13 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun approveConversationDraft() {
+        if (conversationApprovalJob?.isActive == true) return
         val draft = _conversationDraft.value ?: return
         if (!_conversationSession.value.active || _conversationSession.value.handledReplies >= _conversationSession.value.maxReplies) {
             _conversationDraft.value = null
             return
         }
-        viewModelScope.launch {
+        conversationApprovalJob = viewModelScope.launch {
             if (!_conversationSession.value.active || _conversationDraft.value != draft) return@launch
             if (_conversationSession.value.handledReplies >= _conversationSession.value.maxReplies) {
                 _conversationDraft.value = null
@@ -289,6 +294,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     fun stopConversation(reason: String = "Conversation session stopped.") {
         conversationJob?.cancel()
         conversationJob = null
+        conversationApprovalJob?.cancel()
+        conversationApprovalJob = null
         _conversationDraft.value = null
         _conversationReviewItem.value = null
         _conversationSession.value = _conversationSession.value.stop(reason)
