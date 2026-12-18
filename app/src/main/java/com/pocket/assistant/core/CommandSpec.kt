@@ -335,7 +335,7 @@ object CommandSpecs {
 
         // Natural-language direct messages: open Instagram and text Alex: "Hi".
         val naturalMessage = Regex(
-            """(?i)^open\s+(.+?)\s+and\s+(?:text|message|dm)\s+(.+?)\s+(?::|\bsaying\b|\bwith\b)\s*["“]?(.+?)["”]?$"""
+            """(?i)^open\s+(.+?)\s+and\s+(?:text|message|dm)\s+(.+?)\s*(?::|\bsaying\b|\bwith\b)\s*["“]?(.+?)["”]?$"""
         ).find(line)
         if (naturalMessage != null) {
             val app = naturalMessage.groupValues[1].trim()
