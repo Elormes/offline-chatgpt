@@ -74,7 +74,7 @@ object NotificationStore {
             .take(12)
     }
 
-    fun reply(context: Context, target: String, text: String): ReplyResult {
+    fun reply(context: Context, target: String, text: String, packageName: String? = null): ReplyResult {
         if (!hasAccess(context)) return ReplyResult.NoAccess
         val raw = PocketNotificationListener.active()
         if (raw == null) {
@@ -86,6 +86,7 @@ object NotificationStore {
         val sorted = raw.sortedByDescending { it.postTime }
         var matchedWithoutAction = false
         for (sbn in sorted) {
+            if (packageName != null && sbn.packageName != packageName) continue
             val notification = sbn.notification ?: continue
             if (sbn.packageName == context.packageName) continue
             if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) continue
