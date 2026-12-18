@@ -49,6 +49,7 @@ data class ConversationReplyDraft(
     /** Exact Android notification key, not a reconstructed title/body match. */
     val incomingKey: String,
     val incomingText: String,
+    val incomingNotificationTime: Long,
     val replyText: String
 )
 
@@ -172,7 +173,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                                 if (state.mode == ConversationMode.AUTO_REPLY) {
                                     val sent = withContext(Dispatchers.IO) {
                                         NotificationStore.replyToNotification(
-                                            getApplication(), match.notificationKey, state.packageName, draft
+                                            getApplication(), match.notificationKey, state.packageName,
+                                            match.text, match.time, draft
                                         )
                                     }
                                     if (sent == com.pocket.assistant.notifications.ReplyResult.Sent) {
@@ -187,7 +189,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                                     }
                                 } else {
                                     _conversationDraft.value = ConversationReplyDraft(
-                                        state.target, state.packageName, match.notificationKey, match.text, draft
+                                        state.target, state.packageName, match.notificationKey,
+                                        match.text, match.time, draft
                                     )
                                     _conversationSession.value = _conversationSession.value.copy(
                                         status = "New message found. Review the suggested reply."
@@ -261,7 +264,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             }
             val result = withContext(Dispatchers.IO) {
                 NotificationStore.replyToNotification(
-                    getApplication(), draft.incomingKey, draft.packageName, draft.replyText
+                    getApplication(), draft.incomingKey, draft.packageName,
+                    draft.incomingText, draft.incomingNotificationTime, draft.replyText
                 )
             }
             if (!_conversationSession.value.active || _conversationDraft.value != draft) return@launch
