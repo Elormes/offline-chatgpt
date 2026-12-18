@@ -195,6 +195,25 @@ class CommandParserTest {
     }
 
     @Test
+    fun naturalLanguageInstagramMessage() {
+        assertEquals(
+            Command.ScreenTask(
+                "Instagram",
+                "Find the conversation with oh🤔 and send the message: Hey, how are you?"
+            ),
+            CommandParser.parse("open Instagram and text oh🤔: \"Hey, how are you?\"")
+        )
+    }
+
+    @Test
+    fun naturalLanguageConversationSession() {
+        assertEquals(
+            Command.StartConversation("Instagram", "oh🤔"),
+            CommandParser.parse("""have a conversation with "oh🤔" on Instagram""")
+        )
+    }
+
+    @Test
     fun messageWithColonAndReplyTo() {
         assertEquals(Command.Message("Ana", "I am late"), CommandParser.parse("message Ana: I am late"))
         assertEquals(Command.Message("Ana", "I am late"), CommandParser.parse("send a message to Ana saying I am late"))

@@ -86,6 +86,7 @@ class CommandRunner(
         is Command.Search -> "Search ${command.app} for \"${command.query}\"?"
         is Command.ScreenQuestion -> "Read the screen?"
         is Command.ScreenTask -> "Do this on the hidden screen: ${command.task}"
+        is Command.StartConversation -> "Start a supervised conversation with ${command.target} on ${command.app}?"
         Command.Notifications -> "Read your notifications?"
         is Command.NotificationReply -> "Reply to ${command.target}: \"${command.text}\"?"
         is Command.Mail -> if (command.unreadOnly) "Read unread email?" else "Read email?"
@@ -135,6 +136,7 @@ class CommandRunner(
             is Command.Search -> searchInApp(command.app, command.query)
             is Command.ScreenQuestion -> "Reading the screen is handled by the model."
             is Command.ScreenTask -> "Screen tasks are handled by the model."
+            is Command.StartConversation -> "Conversation sessions are handled by the assistant."
             Command.Notifications -> readNotifications()
             is Command.NotificationReply -> replyToPerson(command.target, command.text)
             is Command.Mail -> readMail(command.unreadOnly)

@@ -372,6 +372,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             runScreenTask(command)
             return
         }
+        if (command is Command.StartConversation) {
+            startConversationFromCommand(command)
+            return
+        }
         if (command is Command.ScreenQuestion) {
             answerScreenQuestion(command.question)
             return
@@ -393,6 +397,19 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             "commands" -> addLog("Commands run directly through the assistant. There is no separate commands screen.")
             else -> addLog("Opened the $name screen.")
         }
+    }
+
+    private fun startConversationFromCommand(command: Command.StartConversation) {
+        val app = AppFinder.find(getApplication(), command.app)
+        if (app == null) {
+            val message = "I couldn't find " + command.app + " among your installed apps."
+            addLog(message)
+            appendChatMessage(false, message)
+            return
+        }
+        // Sessions start supervised. Each suggested reply requires user approval.
+        startConversation(command.target, app.packageName, autoReply = false)
+        appendChatMessage(false, _conversationSession.value.status)
     }
 
     /** Runs a multi-step task in an app on the hidden screen, with Gemma as the driver. */

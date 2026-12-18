@@ -330,8 +330,31 @@ object CommandSpecs {
         return Command.NotificationReply(target, text)
     }
 
+    private fun startConversationCommand(raw: String): Command.StartConversation? {
+        val line = plain(raw)
+        val session = Regex(
+            """(?i)^(?:start|have|begin)\s+(?:a\s+)?conversation\s+with\s+(.+?)\s+(?:on|in|using)\s+(.+?)$"""
+        ).find(line) ?: return null
+        val target = session.groupValues[1].trim().trim('"', '“', '”')
+        val app = session.groupValues[2].trim()
+        return if (target.isNotBlank() && app.isNotBlank()) Command.StartConversation(app, target) else null
+    }
+
     private fun screenTaskCommand(raw: String): Command.ScreenTask? {
         val line = plain(raw)
+
+        // Natural-language direct messages: open Instagram and text Alex: "Hi".
+        val naturalMessage = Regex(
+            """(?i)^open\s+(.+?)\s+and\s+(?:text|message|dm)\s+(.+?)\s*(?::|\bsaying\b|\bwith\b)\s*["“]?(.+?)["”]?$"""
+        ).find(line)
+        if (naturalMessage != null) {
+            val app = naturalMessage.groupValues[1].trim()
+            val target = naturalMessage.groupValues[2].trim().trim('"', '“', '”')
+            val message = naturalMessage.groupValues[3].trim().trim('"', '“', '”')
+            if (app.isNotBlank() && target.isNotBlank() && message.isNotBlank()) {
+                return Command.ScreenTask(app, "Find the conversation with $target and send the message: $message")
+            }
+        }
 
         // Deterministically capture the app, conversation name, and message.
         // This keeps multi-step app requests out of ordinary chat when the
@@ -422,6 +445,19 @@ object CommandSpecs {
                 val target = fields["target"]?.trim().orEmpty()
                 val text = fields["text"]?.trim().orEmpty()
                 if (target.isEmpty() || text.isEmpty()) null else Command.NotificationReply(target, text)
+            }
+        ),
+        CommandSpec(
+            id = "conversation_session",
+            title = "Start a conversation",
+            detail = "Start a supervised conversation session with a named person in a named messaging app.",
+            fields = listOf("app", "target"),
+            examples = listOf("have a conversation with Alex on Instagram"),
+            fromText = { text -> startConversationCommand(text) },
+            fromArgs = { fields ->
+                val app = fields["app"]?.trim().orEmpty()
+                val target = fields["target"]?.trim().orEmpty()
+                if (app.isBlank() || target.isBlank()) null else Command.StartConversation(app, target)
             }
         ),
         CommandSpec(

@@ -54,6 +54,7 @@ sealed interface Command {
     // Screen and notifications
     data class ScreenQuestion(val question: String) : Command
     data class ScreenTask(val app: String, val task: String) : Command
+    data class StartConversation(val app: String, val target: String) : Command
     data object Notifications : Command
     data class NotificationReply(val target: String, val text: String) : Command
 

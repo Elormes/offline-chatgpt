@@ -213,9 +213,6 @@ private fun AssistantTab(
     val session by vm.conversationSession.collectAsStateWithLifecycle()
     val draft by vm.conversationDraft.collectAsStateWithLifecycle()
     val reviewItem by vm.conversationReviewItem.collectAsStateWithLifecycle()
-    var conversationTarget by remember { mutableStateOf("") }
-    var conversationPackage by remember { mutableStateOf("com.instagram.android") }
-    var autoReply by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size, busy) {
@@ -226,25 +223,11 @@ private fun AssistantTab(
         Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
             Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Conversation mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text("Follow one selected chat through its active notification. The app package and notification title must match exactly. Replies are sent only through that same notification's quick-reply action. Notification access and a loaded model are required.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(
-                    value = conversationTarget,
-                    onValueChange = { conversationTarget = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Friend / conversation name") },
-                    singleLine = true
+                Text(
+                    "Tell AI-HUB what you want in chat, for example: “Have a conversation with Alex on Instagram.” It finds the app and contact from your instruction. Replies stay supervised by default.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
-                    value = conversationPackage,
-                    onValueChange = { conversationPackage = it.trim() },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Messaging app package") },
-                    singleLine = true
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = autoReply, onCheckedChange = { autoReply = it }, enabled = !session.active)
-                    Text(if (autoReply) "Auto-reply (max 8 replies)" else "Review every reply", style = MaterialTheme.typography.bodySmall)
-                }
                 Text(session.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (draft != null) {
                     Text("Incoming: ${draft!!.incomingText}", style = MaterialTheme.typography.bodySmall)
@@ -273,15 +256,8 @@ private fun AssistantTab(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (session.active) {
-                        OutlinedButton(onClick = { vm.stopConversation() }) { Text("Stop session") }
-                    } else {
-                        Button(
-                            onClick = { vm.startConversation(conversationTarget, conversationPackage, autoReply) },
-                            enabled = conversationTarget.isNotBlank() && conversationPackage.isNotBlank() && modelState is ModelState.Ready
-                        ) { Text("Start session") }
-                    }
+                if (session.active) {
+                    OutlinedButton(onClick = { vm.stopConversation() }) { Text("Stop session") }
                 }
             }
         }
