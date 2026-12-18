@@ -158,7 +158,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                             if (draft != null && _conversationSession.value.active) {
                                 if (state.mode == ConversationMode.AUTO_REPLY) {
                                     val sent = withContext(Dispatchers.IO) {
-                                        NotificationStore.reply(getApplication(), state.target, draft)
+                                        NotificationStore.reply(getApplication(), state.target, draft, state.packageName)
                                     }
                                     if (sent == com.pocket.assistant.notifications.ReplyResult.Sent) {
                                         conversationTurns.addLast("Friend: ${match.text}\nAssistant: $draft")
@@ -224,7 +224,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         val draft = _conversationDraft.value ?: return
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                NotificationStore.reply(getApplication(), draft.target, draft.replyText)
+                NotificationStore.reply(getApplication(), draft.target, draft.replyText, draft.packageName)
             }
             if (result == com.pocket.assistant.notifications.ReplyResult.Sent) {
                 conversationTurns.addLast("Friend: ${draft.incomingText}\nAssistant: ${draft.replyText}")
