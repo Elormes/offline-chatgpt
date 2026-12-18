@@ -160,8 +160,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                         matchesConversationNotification(note.pkg, note.title, state.packageName, state.target)
                     }
                     if (match != null) {
-                        val key = match.notificationKey
-                        if (seenConversationMessages.add(key)) {
+                        // Android may update an existing notification key with a new message.
+                        val seenKey = "${match.notificationKey}|${match.text}|${match.time}"
+                        if (seenConversationMessages.add(seenKey)) {
                             while (seenConversationMessages.size > 40) {
                                 seenConversationMessages.remove(seenConversationMessages.first())
                             }
@@ -248,11 +249,17 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             if (!_conversationSession.value.active || _conversationDraft.value != draft) return@launch
+            if (_conversationSession.value.handledReplies >= _conversationSession.value.maxReplies) {
+                _conversationDraft.value = null
+                _conversationSession.value = _conversationSession.value.stop("Session limit reached. Conversation session stopped.")
+                return@launch
+            }
             val result = withContext(Dispatchers.IO) {
                 NotificationStore.replyToNotification(
                     getApplication(), draft.incomingKey, draft.packageName, draft.replyText
                 )
             }
+            if (!_conversationSession.value.active || _conversationDraft.value != draft) return@launch
             if (result == com.pocket.assistant.notifications.ReplyResult.Sent) {
                 conversationTurns.addLast("Friend: ${draft.incomingText}\nAssistant: ${draft.replyText}")
                 while (conversationTurns.size > 8) conversationTurns.removeFirst()
