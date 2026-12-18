@@ -15,6 +15,7 @@ import com.pocket.assistant.core.ConversationMemory
 import com.pocket.assistant.core.CommandSpecs
 import com.pocket.assistant.core.ConversationMode
 import com.pocket.assistant.core.ConversationSessionState
+import com.pocket.assistant.core.matchesConversationNotification
 import com.pocket.assistant.core.GmailClient
 import com.pocket.assistant.core.IntentConfidence
 import com.pocket.assistant.core.Llm
@@ -45,9 +46,17 @@ data class ChatMessage(val id: Long, val isUser: Boolean, val text: String)
 data class ConversationReplyDraft(
     val target: String,
     val packageName: String,
+    /** Exact Android notification key, not a reconstructed title/body match. */
     val incomingKey: String,
     val incomingText: String,
     val replyText: String
+)
+
+data class ConversationReviewItem(
+    val target: String,
+    val packageName: String,
+    val incomingKey: String,
+    val incomingText: String
 )
 
 class AssistantViewModel(app: Application) : AndroidViewModel(app) {
@@ -102,6 +111,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private val _conversationDraft = MutableStateFlow<ConversationReplyDraft?>(null)
     val conversationDraft: StateFlow<ConversationReplyDraft?> = _conversationDraft.asStateFlow()
 
+    private val _conversationReviewItem = MutableStateFlow<ConversationReviewItem?>(null)
+    val conversationReviewItem: StateFlow<ConversationReviewItem?> = _conversationReviewItem.asStateFlow()
+
     private var conversationJob: Job? = null
     private val seenConversationMessages = LinkedHashSet<String>()
     private val conversationTurns = ArrayDeque<String>()
@@ -137,6 +149,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         seenConversationMessages.clear()
         conversationTurns.clear()
         _conversationDraft.value = null
+        _conversationReviewItem.value = null
         if (!_conversationSession.value.active) return
         conversationJob = viewModelScope.launch {
             while (_conversationSession.value.active) {
@@ -144,12 +157,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                     val state = _conversationSession.value
                     val notifications = withContext(Dispatchers.IO) { NotificationStore.active(getApplication()) }
                     val match = notifications.firstOrNull { note ->
-                        note.pkg == state.packageName &&
-                            (note.title.contains(state.target, ignoreCase = true) ||
-                                note.text.contains(state.target, ignoreCase = true))
+                        matchesConversationNotification(note.pkg, note.title, state.packageName, state.target)
                     }
                     if (match != null) {
-                        val key = "${match.pkg}|${match.title}|${match.text}|${match.time}"
+                        val key = match.notificationKey
                         if (seenConversationMessages.add(key)) {
                             while (seenConversationMessages.size > 40) {
                                 seenConversationMessages.remove(seenConversationMessages.first())
@@ -158,7 +169,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                             if (draft != null && _conversationSession.value.active) {
                                 if (state.mode == ConversationMode.AUTO_REPLY) {
                                     val sent = withContext(Dispatchers.IO) {
-                                        NotificationStore.reply(getApplication(), state.target, draft, state.packageName)
+                                        NotificationStore.replyToNotification(
+                                            getApplication(), match.notificationKey, state.packageName, draft
+                                        )
                                     }
                                     if (sent == com.pocket.assistant.notifications.ReplyResult.Sent) {
                                         conversationTurns.addLast("Friend: ${match.text}\nAssistant: $draft")
@@ -172,7 +185,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                                     }
                                 } else {
                                     _conversationDraft.value = ConversationReplyDraft(
-                                        state.target, state.packageName, key, match.text, draft
+                                        state.target, state.packageName, match.notificationKey, match.text, draft
                                     )
                                     _conversationSession.value = _conversationSession.value.copy(
                                         status = "New message found. Review the suggested reply."
@@ -212,8 +225,15 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             temperature = 0.75
         ).trim()
         if (reply.isBlank() || reply == "REVIEW_REQUIRED") {
+            _conversationReviewItem.value = ConversationReviewItem(
+                target = target,
+                packageName = notification.pkg,
+                incomingKey = notification.notificationKey,
+                incomingText = notification.text
+            )
+            _conversationDraft.value = null
             _conversationSession.value = _conversationSession.value.copy(
-                status = "This message needs your personal review. Automatic reply was not sent."
+                status = "This message needs your personal review. No reply was drafted or sent."
             )
             return null
         }
@@ -222,9 +242,16 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     fun approveConversationDraft() {
         val draft = _conversationDraft.value ?: return
+        if (!_conversationSession.value.active || _conversationSession.value.handledReplies >= _conversationSession.value.maxReplies) {
+            _conversationDraft.value = null
+            return
+        }
         viewModelScope.launch {
+            if (!_conversationSession.value.active || _conversationDraft.value != draft) return@launch
             val result = withContext(Dispatchers.IO) {
-                NotificationStore.reply(getApplication(), draft.target, draft.replyText, draft.packageName)
+                NotificationStore.replyToNotification(
+                    getApplication(), draft.incomingKey, draft.packageName, draft.replyText
+                )
             }
             if (result == com.pocket.assistant.notifications.ReplyResult.Sent) {
                 conversationTurns.addLast("Friend: ${draft.incomingText}\nAssistant: ${draft.replyText}")
@@ -245,10 +272,18 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         _conversationSession.value = _conversationSession.value.copy(status = "Suggested reply skipped. Waiting for the next message.")
     }
 
+    fun dismissConversationReview() {
+        _conversationReviewItem.value = null
+        _conversationSession.value = _conversationSession.value.copy(
+            status = "Personal-review item dismissed. Waiting for the next message."
+        )
+    }
+
     fun stopConversation(reason: String = "Conversation session stopped.") {
         conversationJob?.cancel()
         conversationJob = null
         _conversationDraft.value = null
+        _conversationReviewItem.value = null
         _conversationSession.value = _conversationSession.value.stop(reason)
     }
 
