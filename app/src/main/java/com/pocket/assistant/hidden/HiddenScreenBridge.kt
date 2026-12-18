@@ -612,8 +612,8 @@ object HiddenScreenBridge {
         }
 
         val token = token(context)
-        val command = "APK=\\$(/system/bin/pm path " + context.packageName + " | cut -d: -f2); " +
-            "CLASSPATH=\\$APK nohup /system/bin/app_process /system/bin " + HELPER_CLASS +
+        val command = "APK=\$(/system/bin/pm path " + context.packageName + " | cut -d: -f2); " +
+            "CLASSPATH=\$APK nohup /system/bin/app_process /system/bin " + HELPER_CLASS +
             " --port=" + HELPER_PORT + " --token=" + token +
             " > " + HELPER_LOG + " 2>&1 < /dev/null &"
         try {
