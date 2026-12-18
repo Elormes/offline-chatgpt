@@ -201,7 +201,7 @@ class CommandParserTest {
                 "Instagram",
                 "Find the conversation with oh🤔 and send the message: Hey, how are you?"
             ),
-            CommandParser.parse("""open Instagram and text oh🤔: "Hey, how are you?"""")
+            CommandParser.parse("open Instagram and text oh🤔: \"Hey, how are you?\"")
         )
     }
 
