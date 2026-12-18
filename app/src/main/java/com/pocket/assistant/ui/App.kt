@@ -232,7 +232,31 @@ private fun AssistantTab(
                 if (draft != null) {
                     Text("Incoming: ${draft!!.incomingText}", style = MaterialTheme.typography.bodySmall)
                     Text("Suggested reply: ${draft!!.replyText}", style = MaterialTheme.typography.bodyMedium)
-                    if (session.active) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.approveConversationDraft() }) { Text("Approve & send") }
+                        OutlinedButton(onClick = { vm.skipConversationDraft() }) { Text("Skip") }
+                    }
+                }
+                if (reviewItem != null) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("Needs your personal review", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "AI-HUB detected a sensitive or consequential message. It did not create or send a reply.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text("Incoming: ${reviewItem!!.incomingText}", style = MaterialTheme.typography.bodyMedium)
+                            OutlinedButton(onClick = { vm.dismissConversationReview() }) {
+                                Text("Dismiss review item")
+                            }
+                        }
+                    }
+                }
+                if (session.active) {
                     OutlinedButton(onClick = { vm.stopConversation() }) { Text("Stop session") }
                 }
             }
