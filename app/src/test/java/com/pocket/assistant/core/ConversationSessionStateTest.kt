@@ -65,4 +65,23 @@ class ConversationSessionStateTest {
             "com.example.chat", "Maya", "com.example.chat", " "
         ))
     }
+
+    @Test fun notificationSnapshotMustStillMatchExactly() {
+        assertTrue(matchesNotificationSnapshot(
+            "key-1", "key-1", "com.example.chat", "com.example.chat",
+            "Are you free?", "Are you free?", 100L, 100L
+        ))
+        assertFalse(matchesNotificationSnapshot(
+            "key-1", "key-1", "com.example.chat", "com.example.chat",
+            "A newer message", "Are you free?", 101L, 100L
+        ))
+        assertFalse(matchesNotificationSnapshot(
+            "key-2", "key-1", "com.example.chat", "com.example.chat",
+            "Are you free?", "Are you free?", 100L, 100L
+        ))
+        assertFalse(matchesNotificationSnapshot(
+            "key-1", "key-1", "com.example.other", "com.example.chat",
+            "Are you free?", "Are you free?", 100L, 100L
+        ))
+    }
 }
