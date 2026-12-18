@@ -589,17 +589,14 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             .map { it.label }
             .distinct()
             .sorted()
-        val hiddenReady = HiddenScreenBridge.connected()
-        val modelReady = llm.state.value is ModelState.Ready
-        return buildString {
-            appendLine("Live AI-HUB device capability report:")
-            appendLine("Installed launchable apps: ${installedApps.take(80).joinToString(", ")}")
-            appendLine("Hidden virtual display / built-in ADB bridge: ${if (hiddenReady) "CONNECTED" else "NOT CONNECTED"}")
-            appendLine("Multi-step app UI automation: ${if (hiddenReady) "AVAILABLE" else "requires pairing and connecting the hidden screen in AI-HUB Settings"}")
-            appendLine("On-device model: ${if (modelReady) "LOADED" else "NOT LOADED"}")
-            appendLine("Local app UI automation does not require a separate OAuth connector or app integration.")
-            appendLine("An installed app can still have screens or actions that automation cannot access.")
-        }
+        return com.pocket.assistant.core.CapabilityReport(
+            modelLoaded = llm.state.value is ModelState.Ready,
+            adbSupported = HiddenScreenBridge.isSupported(),
+            adbConnected = HiddenScreenBridge.connected(),
+            notificationAccess = NotificationStore.hasAccess(app),
+            installedApps = installedApps,
+            memoryEntries = memory.count()
+        ).render()
     }
 
     /** Asks Gemma what the user wants and which fields fit. */
