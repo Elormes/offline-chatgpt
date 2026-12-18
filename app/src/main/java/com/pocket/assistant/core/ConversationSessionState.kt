@@ -60,3 +60,21 @@ fun matchesConversationNotification(
         notificationTitle.trim().equals(selectedTarget.trim(), ignoreCase = true) &&
         selectedTarget.isNotBlank()
 }
+
+
+/** Confirms a notification is still the exact snapshot the user reviewed. */
+fun matchesNotificationSnapshot(
+    currentKey: String,
+    expectedKey: String,
+    currentPackage: String,
+    expectedPackage: String,
+    currentText: String,
+    expectedText: String,
+    currentPostTime: Long,
+    expectedPostTime: Long
+): Boolean {
+    return currentKey == expectedKey &&
+        currentPackage == expectedPackage &&
+        currentText == expectedText &&
+        currentPostTime == expectedPostTime
+}
