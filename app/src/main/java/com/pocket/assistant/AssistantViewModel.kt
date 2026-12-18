@@ -13,6 +13,8 @@ import com.pocket.assistant.core.CommandParser
 import com.pocket.assistant.core.CommandRunner
 import com.pocket.assistant.core.ConversationMemory
 import com.pocket.assistant.core.CommandSpecs
+import com.pocket.assistant.core.ConversationMode
+import com.pocket.assistant.core.ConversationSessionState
 import com.pocket.assistant.core.GmailClient
 import com.pocket.assistant.core.IntentConfidence
 import com.pocket.assistant.core.Llm
@@ -34,10 +36,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 
 data class ChatMessage(val id: Long, val isUser: Boolean, val text: String)
+
+data class ConversationReplyDraft(
+    val target: String,
+    val packageName: String,
+    val incomingKey: String,
+    val incomingText: String,
+    val replyText: String
+)
 
 class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -85,6 +96,16 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     private var pairingWatch: Closeable? = null
 
+    private val _conversationSession = MutableStateFlow(ConversationSessionState.idle())
+    val conversationSession: StateFlow<ConversationSessionState> = _conversationSession.asStateFlow()
+
+    private val _conversationDraft = MutableStateFlow<ConversationReplyDraft?>(null)
+    val conversationDraft: StateFlow<ConversationReplyDraft?> = _conversationDraft.asStateFlow()
+
+    private var conversationJob: Job? = null
+    private val seenConversationMessages = LinkedHashSet<String>()
+    private val conversationTurns = ArrayDeque<String>()
+
     val modelState: StateFlow<ModelState> = llm.state
 
     init {
@@ -93,6 +114,142 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         autoLoadLastModel()
         refreshHiddenState()
         refreshNotificationState()
+    }
+
+
+    /** Starts an explicitly scoped, bounded conversation session using notification replies. */
+    fun startConversation(target: String, packageName: String, autoReply: Boolean) {
+        if (llm.state.value !is ModelState.Ready) {
+            _conversationSession.value = _conversationSession.value.stop("Load a model before starting conversation mode.")
+            return
+        }
+        if (!NotificationStore.hasAccess(getApplication())) {
+            _conversationSession.value = _conversationSession.value.stop("Allow notification access in Settings before starting conversation mode.")
+            return
+        }
+        stopConversation("Starting a new conversation session.")
+        val mode = if (autoReply) ConversationMode.AUTO_REPLY else ConversationMode.SUPERVISED
+        _conversationSession.value = try {
+            ConversationSessionState.idle().start(target, packageName, mode, 8)
+        } catch (error: IllegalArgumentException) {
+            ConversationSessionState.idle().stop(error.message ?: "Invalid conversation target.")
+        }
+        seenConversationMessages.clear()
+        conversationTurns.clear()
+        _conversationDraft.value = null
+        if (!_conversationSession.value.active) return
+        conversationJob = viewModelScope.launch {
+            while (_conversationSession.value.active) {
+                try {
+                    val state = _conversationSession.value
+                    val notifications = withContext(Dispatchers.IO) { NotificationStore.active(getApplication()) }
+                    val match = notifications.firstOrNull { note ->
+                        note.pkg == state.packageName &&
+                            (note.title.contains(state.target, ignoreCase = true) ||
+                                note.text.contains(state.target, ignoreCase = true))
+                    }
+                    if (match != null) {
+                        val key = "${match.pkg}|${match.title}|${match.text}|${match.time}"
+                        if (seenConversationMessages.add(key)) {
+                            while (seenConversationMessages.size > 40) {
+                                seenConversationMessages.remove(seenConversationMessages.first())
+                            }
+                            val draft = createConversationReply(state.target, match)
+                            if (draft != null && _conversationSession.value.active) {
+                                if (state.mode == ConversationMode.AUTO_REPLY) {
+                                    val sent = withContext(Dispatchers.IO) {
+                                        NotificationStore.reply(getApplication(), state.target, draft)
+                                    }
+                                    if (sent == com.pocket.assistant.notifications.ReplyResult.Sent) {
+                                        conversationTurns.addLast("Friend: ${match.text}\nAssistant: $draft")
+                                        while (conversationTurns.size > 8) conversationTurns.removeFirst()
+                                        _conversationSession.value = _conversationSession.value.recordReply()
+                                        appendChatMessage(false, "Conversation reply sent: $draft")
+                                    } else {
+                                        _conversationSession.value = _conversationSession.value.stop(
+                                            "I drafted a reply but could not send it (${sent.name}). Session paused."
+                                        )
+                                    }
+                                } else {
+                                    _conversationDraft.value = ConversationReplyDraft(
+                                        state.target, state.packageName, key, match.text, draft
+                                    )
+                                    _conversationSession.value = _conversationSession.value.copy(
+                                        status = "New message found. Review the suggested reply."
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } catch (error: Exception) {
+                    _conversationSession.value = _conversationSession.value.stop(
+                        "Conversation session paused after an error: ${error.message ?: error.javaClass.simpleName}"
+                    )
+                }
+                delay(3_000)
+            }
+        }
+    }
+
+    private suspend fun createConversationReply(target: String, notification: com.pocket.assistant.notifications.PhoneNotification): String? {
+        if (llm.state.value !is ModelState.Ready) return null
+        val history = conversationTurns.joinToString("\n\n")
+        val prompt = buildString {
+            appendLine("You are drafting a reply for the user's explicitly selected conversation with $target.")
+            if (history.isNotBlank()) {
+                appendLine("Recent conversation context:")
+                appendLine(history)
+            }
+            appendLine("New incoming message:")
+            appendLine(notification.text)
+            appendLine("Write one natural, friendly, concise reply. You may ask one relevant follow-up question or make a light joke when appropriate.")
+            appendLine("Do not claim to be the user or invent personal facts. If the message is sensitive, urgent, high-stakes, or needs a personal decision, reply exactly: REVIEW_REQUIRED")
+            append("Reply:")
+        }
+        val reply = llm.answer(
+            prompt,
+            "You help the user draft transparent, respectful messages. Keep replies natural and age-appropriate. Never send sensitive or consequential content automatically.",
+            temperature = 0.75
+        ).trim()
+        if (reply.isBlank() || reply == "REVIEW_REQUIRED") {
+            _conversationSession.value = _conversationSession.value.copy(
+                status = "This message needs your personal review. Automatic reply was not sent."
+            )
+            return null
+        }
+        return reply.take(600)
+    }
+
+    fun approveConversationDraft() {
+        val draft = _conversationDraft.value ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                NotificationStore.reply(getApplication(), draft.target, draft.replyText)
+            }
+            if (result == com.pocket.assistant.notifications.ReplyResult.Sent) {
+                conversationTurns.addLast("Friend: ${draft.incomingText}\nAssistant: ${draft.replyText}")
+                while (conversationTurns.size > 8) conversationTurns.removeFirst()
+                _conversationSession.value = _conversationSession.value.recordReply()
+                appendChatMessage(false, "Approved and sent: ${draft.replyText}")
+            } else {
+                _conversationSession.value = _conversationSession.value.copy(
+                    status = "The reply was not confirmed as sent (${result.name})."
+                )
+            }
+            _conversationDraft.value = null
+        }
+    }
+
+    fun skipConversationDraft() {
+        _conversationDraft.value = null
+        _conversationSession.value = _conversationSession.value.copy(status = "Suggested reply skipped. Waiting for the next message.")
+    }
+
+    fun stopConversation(reason: String = "Conversation session stopped.") {
+        conversationJob?.cancel()
+        conversationJob = null
+        _conversationDraft.value = null
+        _conversationSession.value = _conversationSession.value.stop(reason)
     }
 
     fun submitChat(text: String) {
