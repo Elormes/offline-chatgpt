@@ -26,15 +26,16 @@ class ScreenTaskRunner(private val context: Context) {
         val openResult = withContext(Dispatchers.IO) { HiddenScreenBridge.openHiddenDetailed(context) }
         val display = openResult.display
             ?: return openResult.error ?: "I could not open the hidden screen."
-        val outcome = withContext(Dispatchers.IO) {
-            HiddenScreenBridge.launchHidden(
+        val launch = withContext(Dispatchers.IO) {
+            HiddenScreenBridge.launchHiddenDetailed(
                 context, display, packageName, "android.intent.action.MAIN", "", emptyMap()
             )
         }
-        when (outcome) {
+        when (launch.outcome) {
             LaunchOutcome.IN_USE ->
                 return "$appLabel is open on your phone screen. Close it, then try again."
-            LaunchOutcome.FAILED -> return "I could not open $appLabel on the hidden screen."
+            LaunchOutcome.FAILED ->
+                return "I could not open $appLabel on the hidden screen. ${launch.detail ?: "Android did not provide a reason."}"
             LaunchOutcome.OK -> {}
         }
         withContext(Dispatchers.IO) { Thread.sleep(1200) }
