@@ -646,7 +646,7 @@ object HiddenScreenBridge {
     }
 
     private fun isHelperPortListening(): Boolean {
-        val output = runCatching { shell("grep -i 0100007F:B9FD /proc/net/tcp", timeoutMs = 3_000) }.getOrDefault("")
+        val output = runCatching { shell("grep -i \\:B9FD /proc/net/tcp /proc/net/tcp6", timeoutMs = 3_000) }.getOrDefault("")
         return output.lineSequence().any { it.contains(" 0A ") }
     }
     @Synchronized
