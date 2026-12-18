@@ -212,6 +212,7 @@ private fun AssistantTab(
     val busy by vm.busy.collectAsStateWithLifecycle()
     val session by vm.conversationSession.collectAsStateWithLifecycle()
     val draft by vm.conversationDraft.collectAsStateWithLifecycle()
+    val reviewItem by vm.conversationReviewItem.collectAsStateWithLifecycle()
     var conversationTarget by remember { mutableStateOf("") }
     var conversationPackage by remember { mutableStateOf("com.instagram.android") }
     var autoReply by remember { mutableStateOf(false) }
@@ -225,7 +226,7 @@ private fun AssistantTab(
         Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
             Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Conversation mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text("Follow one selected chat through notification replies. Notification access and a loaded model are required.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Follow one selected chat through its active notification. The app package and notification title must match exactly. Replies are sent only through that same notification's quick-reply action. Notification access and a loaded model are required.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(
                     value = conversationTarget,
                     onValueChange = { conversationTarget = it },
@@ -251,6 +252,25 @@ private fun AssistantTab(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { vm.approveConversationDraft() }) { Text("Approve & send") }
                         OutlinedButton(onClick = { vm.skipConversationDraft() }) { Text("Skip") }
+                    }
+                }
+                if (reviewItem != null) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("Needs your personal review", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "AI-HUB detected a sensitive or consequential message. It did not create or send a reply.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text("Incoming: ${reviewItem!!.incomingText}", style = MaterialTheme.typography.bodyMedium)
+                            OutlinedButton(onClick = { vm.dismissConversationReview() }) {
+                                Text("Dismiss review item")
+                            }
+                        }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
