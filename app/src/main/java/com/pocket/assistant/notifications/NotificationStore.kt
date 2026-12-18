@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import com.pocket.assistant.core.matchesNotificationSnapshot
 
 /** One notification on the phone. */
 data class PhoneNotification(
@@ -96,10 +97,16 @@ object NotificationStore {
             return ReplyResult.NoMatch
         }
         val sbn = raw.firstOrNull {
-            it.key == notificationKey && it.packageName == expectedPackage &&
-                it.postTime == expectedPostTime &&
-                PocketNotificationListener.textOf(it.notification) == expectedIncomingText &&
-                it.packageName != context.packageName &&
+            matchesNotificationSnapshot(
+                currentKey = it.key,
+                expectedKey = notificationKey,
+                currentPackage = it.packageName,
+                expectedPackage = expectedPackage,
+                currentText = PocketNotificationListener.textOf(it.notification),
+                expectedText = expectedIncomingText,
+                currentPostTime = it.postTime,
+                expectedPostTime = expectedPostTime
+            ) && it.packageName != context.packageName &&
                 it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
         } ?: return ReplyResult.NoMatch
         val notification = sbn.notification ?: return ReplyResult.NoMatch
