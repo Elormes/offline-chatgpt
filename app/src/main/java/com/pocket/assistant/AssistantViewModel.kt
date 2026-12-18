@@ -230,10 +230,16 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 addLog(result)
                 appendChatMessage(false, result)
+                // Keep the real outcome available to recent-memory retrieval so
+                // follow-ups such as "why?" can refer to the task that just ran.
+                memory.add("Device task: ${command.app} - ${command.task}", result)
+                refreshMemoryCount()
             } catch (e: Exception) {
                 val failure = "Screen task failed: ${e.message ?: "unknown error"}"
                 addLog(failure)
                 appendChatMessage(false, failure)
+                memory.add("Device task: ${command.app} - ${command.task}", failure)
+                refreshMemoryCount()
             } finally {
                 _busy.value = false
             }
