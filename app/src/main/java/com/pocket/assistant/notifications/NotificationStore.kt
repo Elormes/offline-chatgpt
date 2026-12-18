@@ -72,7 +72,7 @@ object NotificationStore {
         }
         return out
             .sortedByDescending { it.time }
-            .distinctBy { it.pkg to (it.title + "|" + it.text) }
+            .distinctBy { it.notificationKey }
             .take(12)
     }
 
