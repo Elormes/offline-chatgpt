@@ -192,7 +192,7 @@ object HiddenScreenBridge {
                     .getOrDefault("")
                     .trim()
                     .takeLast(900)
-                val detail = if (log.isBlank()) "No helper startup log was available." else log
+                val detail = helperStartError.ifBlank { if (log.isBlank()) "No helper startup log was available." else log }
                 return HiddenOpenResult(null, "The hidden-screen helper could not start. $detail")
             }
             val answer = rpc(context, JSONObject().put("c", "open"))
