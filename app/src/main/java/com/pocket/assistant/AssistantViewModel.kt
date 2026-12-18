@@ -167,7 +167,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                                         appendChatMessage(false, "Conversation reply sent: $draft")
                                     } else {
                                         _conversationSession.value = _conversationSession.value.stop(
-                                            "I drafted a reply but could not send it (${sent.name}). Session paused."
+                                            "I drafted a reply but could not send it (${sent.javaClass.simpleName}). Session paused."
                                         )
                                     }
                                 } else {
@@ -233,7 +233,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 appendChatMessage(false, "Approved and sent: ${draft.replyText}")
             } else {
                 _conversationSession.value = _conversationSession.value.copy(
-                    status = "The reply was not confirmed as sent (${result.name})."
+                    status = "The reply was not confirmed as sent (${result.javaClass.simpleName})."
                 )
             }
             _conversationDraft.value = null
