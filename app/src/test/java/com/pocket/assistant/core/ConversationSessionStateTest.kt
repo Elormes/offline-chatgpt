@@ -1,0 +1,47 @@
+package com.pocket.assistant.core
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ConversationSessionStateTest {
+    @Test fun startsOnlyWithExplicitTargetAndApp() {
+        val state = ConversationSessionState.idle().start(
+            "Maya", "com.example.chat", ConversationMode.SUPERVISED, 3
+        )
+        assertTrue(state.active)
+        assertEquals("Maya", state.target)
+        assertEquals(3, state.maxReplies)
+        assertEquals(0, state.handledReplies)
+    }
+
+    @Test fun stopsAtConfiguredReplyLimit() {
+        var state = ConversationSessionState.idle().start(
+            "Maya", "com.example.chat", ConversationMode.AUTO_REPLY, 2
+        )
+        state = state.recordReply()
+        assertTrue(state.active)
+        state = state.recordReply()
+        assertFalse(state.active)
+        assertEquals(2, state.handledReplies)
+        assertTrue(state.status.contains("limit reached"))
+    }
+
+    @Test fun stopPreventsFurtherReplyCounting() {
+        val started = ConversationSessionState.idle().start(
+            "Maya", "com.example.chat", ConversationMode.SUPERVISED, 5
+        )
+        val stopped = started.stop()
+        assertFalse(stopped.active)
+        assertEquals(0, stopped.recordReply().handledReplies)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsBlankTarget() {
+        ConversationSessionState.idle().start("", "com.example.chat", ConversationMode.SUPERVISED)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsUnboundedLimit() {
+        ConversationSessionState.idle().start("Maya", "com.example.chat", ConversationMode.AUTO_REPLY, 21)
+    }
+}
