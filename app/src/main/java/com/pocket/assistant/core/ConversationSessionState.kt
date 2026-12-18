@@ -44,3 +44,19 @@ data class ConversationSessionState(
         fun idle() = ConversationSessionState()
     }
 }
+
+
+/**
+ * A conversation session must match the exact selected app and notification title.
+ * Message bodies are deliberately excluded from contact matching.
+ */
+fun matchesConversationNotification(
+    notificationPackage: String,
+    notificationTitle: String,
+    selectedPackage: String,
+    selectedTarget: String
+): Boolean {
+    return notificationPackage.equals(selectedPackage.trim(), ignoreCase = true) &&
+        notificationTitle.trim().equals(selectedTarget.trim(), ignoreCase = true) &&
+        selectedTarget.isNotBlank()
+}
