@@ -84,6 +84,8 @@ object NotificationStore {
         context: Context,
         notificationKey: String,
         expectedPackage: String,
+        expectedIncomingText: String,
+        expectedPostTime: Long,
         text: String
     ): ReplyResult {
         if (!hasAccess(context)) return ReplyResult.NoAccess
@@ -95,6 +97,8 @@ object NotificationStore {
         }
         val sbn = raw.firstOrNull {
             it.key == notificationKey && it.packageName == expectedPackage &&
+                it.postTime == expectedPostTime &&
+                PocketNotificationListener.textOf(it.notification) == expectedIncomingText &&
                 it.packageName != context.packageName &&
                 it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
         } ?: return ReplyResult.NoMatch
