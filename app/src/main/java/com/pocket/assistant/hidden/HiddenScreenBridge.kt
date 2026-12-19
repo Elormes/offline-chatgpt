@@ -60,6 +60,8 @@ data class HiddenOpenResult(val display: HiddenDisplay?, val error: String?)
 /** What happened when the helper tried to open an app on the hidden screen. */
 enum class LaunchOutcome { OK, IN_USE, FAILED }
 
+data class HiddenLaunchResult(val outcome: LaunchOutcome, val detail: String? = null)
+
 /**
  * The app's built-in ADB bridge and hidden screen.
  *
@@ -222,8 +224,18 @@ object HiddenScreenBridge {
         action: String,
         uri: String = "",
         extras: Map<String, String> = emptyMap()
-    ): LaunchOutcome {
-        if (session == null) return LaunchOutcome.FAILED
+    ): LaunchOutcome = launchHiddenDetailed(context, display, packageName, action, uri, extras).outcome
+
+    /** Detailed launch result used by interactive tasks so Android's rejection is visible. */
+    fun launchHiddenDetailed(
+        context: Context,
+        display: HiddenDisplay,
+        packageName: String,
+        action: String,
+        uri: String = "",
+        extras: Map<String, String> = emptyMap()
+    ): HiddenLaunchResult {
+        if (session == null) return HiddenLaunchResult(LaunchOutcome.FAILED, "The built-in ADB bridge is disconnected.")
         val request = JSONObject()
             .put("c", "launch")
             .put("displayId", display.id)
@@ -238,12 +250,16 @@ object HiddenScreenBridge {
         val answer = try {
             rpc(context, request)
         } catch (error: Exception) {
-            return LaunchOutcome.FAILED
+            return HiddenLaunchResult(LaunchOutcome.FAILED, "Hidden-screen launch request failed: ${error.javaClass.simpleName}: ${error.message ?: "no details"}")
         }
         return when {
-            answer.optBoolean("ok") -> LaunchOutcome.OK
-            answer.optString("code") == "in_use" -> LaunchOutcome.IN_USE
-            else -> LaunchOutcome.FAILED
+            answer.optBoolean("ok") -> HiddenLaunchResult(LaunchOutcome.OK)
+            answer.optString("code") == "in_use" -> HiddenLaunchResult(LaunchOutcome.IN_USE)
+            else -> HiddenLaunchResult(
+                LaunchOutcome.FAILED,
+                answer.optString("detail").takeIf { it.isNotBlank() }
+                    ?: "Android rejected the app launch (${answer.optString("code", "unknown")})."
+            )
         }
     }
 
