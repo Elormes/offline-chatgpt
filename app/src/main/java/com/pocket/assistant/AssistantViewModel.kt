@@ -13,6 +13,12 @@ import com.pocket.assistant.core.CommandParser
 import com.pocket.assistant.core.CommandRunner
 import com.pocket.assistant.core.ConversationMemory
 import com.pocket.assistant.core.CommandSpecs
+import com.pocket.assistant.core.AiSystemBridge
+import com.pocket.assistant.core.CapabilityArgument
+import com.pocket.assistant.core.CapabilityAvailability
+import com.pocket.assistant.core.CapabilityDescriptor
+import com.pocket.assistant.core.CapabilityRisk
+import com.pocket.assistant.core.CapabilityStatus
 import com.pocket.assistant.core.ConversationMode
 import com.pocket.assistant.core.ConversationSessionState
 import com.pocket.assistant.core.matchesConversationNotification
@@ -64,6 +70,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     private val notes = NoteStore(app)
     private val runner = CommandRunner(app, notes)
+    private val systemBridge = AiSystemBridge()
     private val memory = PersistentMemoryStore(app)
     val llm = Llm(app)
 
@@ -123,6 +130,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     val modelState: StateFlow<ModelState> = llm.state
 
     init {
+        registerSystemCapabilities()
         refreshNotes()
         refreshMemoryCount()
         autoLoadLastModel()
@@ -652,6 +660,54 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         addLog("Answered.")
     }
 
+    /**
+     * Exposes existing command providers through the model-neutral bridge.
+     * The bridge describes and validates requests; existing app dispatchers
+     * remain responsible for performing each command.
+     */
+    private fun registerSystemCapabilities() {
+        val app = getApplication<Application>()
+        for (spec in CommandSpecs.all) {
+            val risk = when (spec.id) {
+                "message", "reply_message", "email", "reply", "screen_task",
+                "conversation_session", "mail_delete", "call" -> CapabilityRisk.EXTERNAL_SIDE_EFFECT
+                "mail_mark", "toggle", "torch", "volume", "phone_key" -> CapabilityRisk.REVERSIBLE
+                else -> CapabilityRisk.READ_ONLY
+            }
+            val args = spec.fields.map { field ->
+                val optional = (spec.id == "screen_task" && field == "app") ||
+                    (spec.id == "read_screen" && field == "question")
+                CapabilityArgument(
+                    name = field,
+                    description = "The $field value for " + spec.title.lowercase() + ".",
+                    required = !optional
+                )
+            }
+            systemBridge.register(
+                descriptor = CapabilityDescriptor(
+                    id = spec.id,
+                    title = spec.title,
+                    description = spec.detail,
+                    arguments = args,
+                    risk = risk
+                ),
+                availability = {
+                    when (spec.id) {
+                        "screen_task", "read_screen" -> CapabilityAvailability(
+                            available = HiddenScreenBridge.isSupported() && HiddenScreenBridge.connected(),
+                            reason = "Connect AI-HUB's built-in hidden screen using Wireless debugging in Settings."
+                        )
+                        "conversation_session", "notifications", "reply_message" -> CapabilityAvailability(
+                            available = NotificationStore.hasAccess(app),
+                            reason = "Allow notification access for AI-HUB in Android Settings."
+                        )
+                        else -> CapabilityAvailability(true)
+                    }
+                }
+            )
+        }
+    }
+
     /** Reports real device capabilities instead of making the model guess. */
     private fun deviceCapabilityContext(): String {
         val app = getApplication<Application>()
@@ -666,24 +722,19 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             notificationAccess = NotificationStore.hasAccess(app),
             installedApps = installedApps,
             memoryEntries = memory.count()
-        ).render()
+        ).render() + "\\n\\n" + systemBridge.availabilityReport()
     }
 
-    /** Asks Gemma what the user wants and which fields fit. */
+    /** Asks the model what the user wants using the live system capability registry. */
     private suspend fun routeWithGemma(text: String): Routed {
         val defaultApp = MusicLauncher.resolve(getApplication(), _settings.value.musicApp).label
         val prompt = buildString {
             appendLine("You pick one phone command for the user's sentence. The user may use any words.")
             appendLine("Think about what the user wants to do, not the exact words.")
             appendLine(deviceCapabilityContext())
-            appendLine("Commands:")
-            for (spec in CommandSpecs.all) {
-                val fields = if (spec.fields.isEmpty()) "" else " Fields: ${spec.fields.joinToString(", ")}."
-                appendLine(
-                    "- ${spec.id}: ${spec.detail}$fields " +
-                        "Example: ${spec.examples.firstOrNull().orEmpty()}"
-                )
-            }
+            appendLine("Registered system capabilities:")
+            appendLine(systemBridge.availabilityReport())
+            appendLine("Use only capability ids listed above. The app validates every id and argument before dispatch.")
             appendLine("The default music app is $defaultApp. Use it only when the user does not name a music app.")
             appendLine("Rules:")
             appendLine("- Answer with one JSON object only. No other words.")
@@ -716,7 +767,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         if (id.isEmpty() || id == "none") return Routed.Unclear
         if (!IntentConfidence.canExecute(fields)) return Routed.Unclear
         val spec = CommandSpecs.byId(id) ?: return Routed.Unclear
-        val command = spec.fromArgs(fields) ?: return Routed.Unclear
+        val arguments = fields.filterKeys { it != "id" && it != "confidence" }
+        val validation = systemBridge.validateRequest(id, arguments)
+        if (validation.status != CapabilityStatus.COMPLETED) return Routed.Unclear
+        val command = spec.fromArgs(arguments) ?: return Routed.Unclear
         return Routed.Pick(command)
     }
 
