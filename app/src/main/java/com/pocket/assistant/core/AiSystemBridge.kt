@@ -69,7 +69,7 @@ class AiSystemBridge {
     private data class Entry(
         val descriptor: CapabilityDescriptor,
         val availability: () -> CapabilityAvailability,
-        val handler: (Map<String, String>) -> CapabilityResult
+        val handler: ((Map<String, String>) -> CapabilityResult)?
     )
 
     private val entries = linkedMapOf<String, Entry>()
@@ -78,7 +78,7 @@ class AiSystemBridge {
     fun register(
         descriptor: CapabilityDescriptor,
         availability: () -> CapabilityAvailability = { CapabilityAvailability(true) },
-        handler: (Map<String, String>) -> CapabilityResult
+        handler: ((Map<String, String>) -> CapabilityResult)? = null
     ) {
         require(descriptor.id.isNotBlank()) { "Capability id cannot be blank." }
         require(descriptor.id.matches(Regex("[a-z][a-z0-9_.-]*"))) {
@@ -128,6 +128,35 @@ class AiSystemBridge {
         append("Only registered capabilities can execute. Never invent a tool or claim success without a completed result.")
     }
 
+    /** Validates a model request without executing the capability. */
+    @Synchronized
+    fun validateRequest(id: String, arguments: Map<String, String>): CapabilityExecution {
+        val entry = entries[id]
+            ?: return CapabilityExecution(CapabilityStatus.NOT_FOUND, "Capability '$id' is not registered.")
+        val state = runCatching(entry.availability).getOrElse {
+            CapabilityAvailability(false, "Availability check failed.")
+        }
+        if (!state.available) {
+            return CapabilityExecution(
+                CapabilityStatus.UNAVAILABLE,
+                state.reason.ifBlank { "Capability '$id' is currently unavailable." }
+            )
+        }
+        val allowedNames = entry.descriptor.arguments.map { it.name }.toSet()
+        val unknown = arguments.keys - allowedNames
+        val missing = entry.descriptor.arguments
+            .filter { it.required && arguments[it.name].isNullOrBlank() }
+            .map { it.name }
+        if (unknown.isNotEmpty() || missing.isNotEmpty()) {
+            val details = buildList {
+                if (missing.isNotEmpty()) add("Missing required arguments: ${missing.joinToString()}.")
+                if (unknown.isNotEmpty()) add("Unknown arguments: ${unknown.joinToString()}.")
+            }.joinToString(" ")
+            return CapabilityExecution(CapabilityStatus.INVALID_ARGUMENTS, details)
+        }
+        return CapabilityExecution(CapabilityStatus.COMPLETED, "Capability request validated.")
+    }
+
     /**
      * Executes only a registered capability. External or sensitive actions
      * require a separate, explicit approval from the app's UI/policy layer.
@@ -175,8 +204,13 @@ class AiSystemBridge {
             }
         }
 
+        val handler = entry.handler ?: return CapabilityExecution(
+            CapabilityStatus.UNAVAILABLE,
+            "Capability '$id' is registered for discovery but has no direct executor."
+        )
+
         return try {
-            val result = entry.handler(arguments)
+            val result = handler(arguments)
             CapabilityExecution(
                 if (result.success) CapabilityStatus.COMPLETED else CapabilityStatus.FAILED,
                 result.message,
