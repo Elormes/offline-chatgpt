@@ -133,15 +133,9 @@ class AiSystemBridge {
     fun validateRequest(id: String, arguments: Map<String, String>): CapabilityExecution {
         val entry = entries[id]
             ?: return CapabilityExecution(CapabilityStatus.NOT_FOUND, "Capability '$id' is not registered.")
-        val state = runCatching(entry.availability).getOrElse {
-            CapabilityAvailability(false, "Availability check failed.")
-        }
-        if (!state.available) {
-            return CapabilityExecution(
-                CapabilityStatus.UNAVAILABLE,
-                state.reason.ifBlank { "Capability '$id' is currently unavailable." }
-            )
-        }
+        // Routing validates whether a request is well-formed, not whether
+        // its prerequisites are currently met. The dispatcher must still get
+        // a chance to explain setup requirements to the user.
         val allowedNames = entry.descriptor.arguments.map { it.name }.toSet()
         val unknown = arguments.keys - allowedNames
         val missing = entry.descriptor.arguments
