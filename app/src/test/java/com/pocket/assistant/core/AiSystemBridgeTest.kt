@@ -88,6 +88,29 @@ class AiSystemBridgeTest {
         assertTrue(executed)
     }
 
+    @Test fun unavailableCapabilityCanStillBeRoutedSoDispatcherCanExplainSetup() {
+        val bridge = AiSystemBridge()
+        bridge.register(
+            descriptor = CapabilityDescriptor(
+                id = "screen.task",
+                title = "Do a task on screen",
+                description = "Perform a task in an installed app.",
+                arguments = listOf(CapabilityArgument("task", "What to do."))
+            ),
+            availability = { CapabilityAvailability(false, "Connect the hidden screen.") }
+        )
+
+        assertTrue(bridge.availabilityReport().contains("UNAVAILABLE"))
+        assertEquals(
+            CapabilityStatus.COMPLETED,
+            bridge.validateRequest("screen.task", mapOf("task" to "Open settings")).status
+        )
+        assertEquals(
+            CapabilityStatus.UNAVAILABLE,
+            bridge.execute("screen.task", mapOf("task" to "Open settings")).status
+        )
+    }
+
     @Test fun handlerFailureIsReportedAsFailureNotSuccess() {
         val bridge = AiSystemBridge()
         bridge.register(
