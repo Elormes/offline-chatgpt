@@ -9,7 +9,7 @@ internal object PromptBudget {
     data class BoundedPrompt(val prompt: String, val system: String)
 
     fun fit(prompt: String, system: String): BoundedPrompt {
-        val safeSystem = system.take(MAX_SYSTEM_CHARS)
+        val safeSystem = preserveEdges(system, MAX_SYSTEM_CHARS)
         val promptLimit = (MAX_TOTAL_CHARS - safeSystem.length).coerceAtLeast(1)
         return BoundedPrompt(preserveEdges(prompt, promptLimit), safeSystem)
     }
