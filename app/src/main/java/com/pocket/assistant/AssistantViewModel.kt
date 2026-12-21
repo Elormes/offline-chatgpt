@@ -752,7 +752,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             notificationAccess = NotificationStore.hasAccess(app),
             installedApps = installedApps,
             memoryEntries = memory.count()
-        ).render() + "\\n\\n" + systemBridge.availabilityReport()
+        ).render() + "\n\n" + systemBridge.availabilityReport()
     }
 
     /** Asks the model what the user wants using the live system capability registry. */
@@ -760,6 +760,12 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         val defaultApp = MusicLauncher.resolve(getApplication(), _settings.value.musicApp).label
         val prompt = buildString {
             appendLine("You pick one phone command for the user's sentence. The user may use any words.")
+            val recentContext = memory.recent(4).joinToString("\\n") { "User: ${it.user}\\nAssistant: ${it.assistant}" }
+            if (recentContext.isNotBlank()) {
+                appendLine("Recent conversation context, for resolving follow-ups only:")
+                appendLine(recentContext.takeLast(1800))
+            }
+            appendLine("Resolve follow-ups such as 'try again', 'do it', 'that one', or 'pause it' using the immediately preceding conversation when action and target are clear. Carry forward only details already stated. If ambiguous, return none.")
             appendLine("Think about what the user wants to do, not the exact words.")
             appendLine("Live device state and registered capabilities:")
             appendLine(deviceCapabilityContext())
