@@ -349,14 +349,17 @@ class Llm(private val context: Context) {
         }
 
     private fun talk(current: Engine, prompt: String, system: String, temperature: Double): String {
+        // LiteRT-LM does not expose a tokenizer here, so use a conservative
+        // character budget and preserve the latest part of long prompts.
+        val bounded = PromptBudget.fit(prompt, system)
         val conversation = current.createConversation(
             ConversationConfig(
-                systemInstruction = Contents.of(system),
+                systemInstruction = Contents.of(bounded.system),
                 samplerConfig = SamplerConfig(topK = 10, topP = 0.95, temperature = temperature)
             )
         )
         return try {
-            conversation.sendMessage(prompt).toString().trim()
+            conversation.sendMessage(bounded.prompt).toString().trim()
         } finally {
             runCatching { conversation.close() }
         }

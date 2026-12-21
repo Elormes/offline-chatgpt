@@ -16,7 +16,7 @@ data class CapabilityReport(
         appendLine("Hidden-screen automation: ${if (adbConnected) "AVAILABLE; individual app screens still need runtime verification" else "UNAVAILABLE until built-in ADB connects"}")
         appendLine("Hidden helper process: NOT YET VERIFIED; it is probed when a hidden-screen task starts")
         appendLine("Notification reading and quick replies: ${if (notificationAccess) "AVAILABLE" else "UNAVAILABLE: enable Notification access in Settings"}")
-        appendLine("Installed launchable apps (${installedApps.size}): ${installedApps.sorted().take(80).joinToString(", ")}")
+        appendLine("Installed launchable apps (${installedApps.size}): ${installedApps.sorted().take(12).joinToString(", ")}")
         appendLine("Shared on-device conversation memory: AVAILABLE (${memoryEntries.coerceAtLeast(0)} saved exchanges)")
         appendLine("An installed app does not guarantee every screen or action is automatable. Report success only after the device confirms it.")
     }
