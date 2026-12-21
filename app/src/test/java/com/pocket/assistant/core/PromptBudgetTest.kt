@@ -18,6 +18,13 @@ class PromptBudgetTest {
         assertTrue(result.prompt.contains("Earlier context shortened"))
     }
 
+    @Test fun preservesBothPersonalityAndLiveCapabilityTail() {
+        val system = "PERSONALITY" + "x".repeat(4_000) + "LIVE DEVICE CAPABILITIES"
+        val result = PromptBudget.fit("hello", system)
+        assertTrue(result.system.startsWith("PERSONALITY"))
+        assertTrue(result.system.endsWith("LIVE DEVICE CAPABILITIES"))
+    }
+
     @Test fun preservesTheLatestPromptContent() {
         val result = PromptBudget.fit("old context ".repeat(2_000) + "LATEST USER REQUEST", "system")
         assertTrue(result.prompt.endsWith("LATEST USER REQUEST"))
