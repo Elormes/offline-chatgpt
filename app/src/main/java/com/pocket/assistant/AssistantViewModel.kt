@@ -18,6 +18,7 @@ import com.pocket.assistant.core.CapabilityArgument
 import com.pocket.assistant.core.CapabilityAvailability
 import com.pocket.assistant.core.CapabilityDescriptor
 import com.pocket.assistant.core.CapabilityRisk
+import com.pocket.assistant.core.CapabilityResult
 import com.pocket.assistant.core.CapabilityStatus
 import com.pocket.assistant.core.ConversationMode
 import com.pocket.assistant.core.ConversationSessionState
@@ -548,6 +549,13 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 when (val routed = routeWithGemma(text)) {
                     is Routed.Pick -> handleRouted(routed.command)
+                    is Routed.Executed -> {
+                        _answer.value = routed.message
+                        appendChatMessage(false, routed.message)
+                        memory.add(text, routed.message)
+                        refreshMemoryCount()
+                        addLog("System capability completed.")
+                    }
                     Routed.Unclear -> fallbackToKeywords(text)
                     Routed.Broken -> fallbackToKeywords(text)
                 }
@@ -564,6 +572,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     /** What the model picked. */
     private sealed interface Routed {
         data class Pick(val command: Command) : Routed
+        data class Executed(val message: String) : Routed
         data object Unclear : Routed
         data object Broken : Routed
     }
@@ -703,6 +712,27 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                         )
                         else -> CapabilityAvailability(true)
                     }
+                },
+                handler = if (spec.id in setOf(
+                    "ask", "open_tab", "screen_task", "read_screen", "conversation_session"
+                )) {
+                    // These capabilities are owned by AssistantViewModel and must
+                    // stay on their existing supervised UI/session execution paths.
+                    null
+                } else {
+                    { arguments ->
+                        val command = spec.fromArgs(arguments)
+                        if (command == null) {
+                            CapabilityResult(false, "The capability arguments did not produce a command.")
+                        } else {
+                            val result = runner.run(command)
+                            val failed = result.startsWith("Failed:", ignoreCase = true) ||
+                                result.startsWith("I could not", ignoreCase = true) ||
+                                result.startsWith("No ", ignoreCase = true) ||
+                                result.startsWith("Allow ", ignoreCase = true)
+                            CapabilityResult(!failed, result)
+                        }
+                    }
                 }
             )
         }
@@ -771,7 +801,25 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         val validation = systemBridge.validateRequest(id, arguments)
         if (validation.status != CapabilityStatus.COMPLETED) return Routed.Unclear
         val command = spec.fromArgs(arguments) ?: return Routed.Unclear
-        return Routed.Pick(command)
+
+        // The user's current sentence is the authorization for this one
+        // requested action. The bridge still enforces the capability's risk
+        // policy, and no approval carries over to later calls.
+        val execution = withContext(Dispatchers.IO) {
+            systemBridge.execute(
+                id = id,
+                arguments = arguments,
+                approved = true
+            )
+        }
+        return when (execution.status) {
+            CapabilityStatus.COMPLETED -> Routed.Executed(execution.message)
+            CapabilityStatus.UNAVAILABLE -> Routed.Pick(command)
+            CapabilityStatus.NOT_FOUND,
+            CapabilityStatus.INVALID_ARGUMENTS,
+            CapabilityStatus.APPROVAL_REQUIRED,
+            CapabilityStatus.FAILED -> Routed.Unclear
+        }
     }
 
     fun refreshMemoryCount() {
