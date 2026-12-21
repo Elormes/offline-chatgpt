@@ -761,9 +761,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         val prompt = buildString {
             appendLine("You pick one phone command for the user's sentence. The user may use any words.")
             appendLine("Think about what the user wants to do, not the exact words.")
+            appendLine("Live device state and registered capabilities:")
             appendLine(deviceCapabilityContext())
-            appendLine("Registered system capabilities:")
-            appendLine(systemBridge.availabilityReport())
             appendLine("Use only capability ids listed above. The app validates every id and argument before dispatch.")
             appendLine("The default music app is $defaultApp. Use it only when the user does not name a music app.")
             appendLine("Rules:")
