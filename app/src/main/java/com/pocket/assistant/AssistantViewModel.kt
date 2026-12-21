@@ -713,24 +713,25 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                         else -> CapabilityAvailability(true)
                     }
                 },
-                handler = { arguments ->
-                    // The model can invoke only a registered command. Convert its
-                    // validated arguments through the same CommandSpec used by the
-                    // legacy router, then execute through the existing Android runner.
-                    // ViewModel-owned flows keep their existing supervised handlers.
-                    val command = spec.fromArgs(arguments)
-                    if (command == null || command is Command.Ask || command is Command.OpenTab ||
-                        command is Command.ScreenTask || command is Command.ScreenQuestion ||
-                        command is Command.StartConversation
-                    ) {
-                        CapabilityResult(false, "This capability is handled by the assistant's existing supervised flow.")
-                    } else {
-                        val result = runner.run(command)
-                        val failed = result.startsWith("Failed:", ignoreCase = true) ||
-                            result.startsWith("I could not", ignoreCase = true) ||
-                            result.startsWith("No ", ignoreCase = true) ||
-                            result.startsWith("Allow ", ignoreCase = true)
-                        CapabilityResult(!failed, result)
+                handler = if (spec.id in setOf(
+                    "ask", "open_tab", "screen_task", "read_screen", "conversation_session"
+                )) {
+                    // These capabilities are owned by AssistantViewModel and must
+                    // stay on their existing supervised UI/session execution paths.
+                    null
+                } else {
+                    { arguments ->
+                        val command = spec.fromArgs(arguments)
+                        if (command == null) {
+                            CapabilityResult(false, "The capability arguments did not produce a command.")
+                        } else {
+                            val result = runner.run(command)
+                            val failed = result.startsWith("Failed:", ignoreCase = true) ||
+                                result.startsWith("I could not", ignoreCase = true) ||
+                                result.startsWith("No ", ignoreCase = true) ||
+                                result.startsWith("Allow ", ignoreCase = true)
+                            CapabilityResult(!failed, result)
+                        }
                     }
                 }
             )
