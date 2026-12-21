@@ -805,11 +805,13 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         // The user's current sentence is the authorization for this one
         // requested action. The bridge still enforces the capability's risk
         // policy, and no approval carries over to later calls.
-        val execution = systemBridge.execute(
-            id = id,
-            arguments = arguments,
-            approved = true
-        )
+        val execution = withContext(Dispatchers.IO) {
+            systemBridge.execute(
+                id = id,
+                arguments = arguments,
+                approved = true
+            )
+        }
         return when (execution.status) {
             CapabilityStatus.COMPLETED -> Routed.Executed(execution.message)
             CapabilityStatus.UNAVAILABLE -> Routed.Pick(command)
