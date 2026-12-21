@@ -1,6 +1,9 @@
 package com.pocket.assistant.notifications
 
 import android.app.Notification
+import android.content.ComponentName
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -32,6 +35,15 @@ class PocketNotificationListener : NotificationListenerService() {
         fun active(): Array<StatusBarNotification>? {
             val service = instance ?: return null
             return runCatching { service.activeNotifications }.getOrNull()
+        }
+
+        /** Active media sessions are available only after notification access is granted. */
+        fun activeMediaControllers(): List<MediaController>? {
+            val service = instance ?: return null
+            return runCatching {
+                val manager = service.getSystemService(MediaSessionManager::class.java)
+                manager?.getActiveSessions(ComponentName(service, PocketNotificationListener::class.java))
+            }.getOrNull()
         }
 
         fun titleOf(notification: Notification): String {

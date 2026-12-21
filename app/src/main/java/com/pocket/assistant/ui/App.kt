@@ -298,7 +298,7 @@ private fun AssistantTab(
                                 border = if (message.isUser) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.widthIn(max = 320.dp).animateContentSize()
                             ) {
-                                Text(message.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                                MarkdownMessage(message.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                             }
                         }
                     }

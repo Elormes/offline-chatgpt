@@ -17,6 +17,7 @@ import android.view.KeyEvent
 import com.pocket.assistant.hidden.DeviceNotification
 import com.pocket.assistant.hidden.HiddenPlayResult
 import com.pocket.assistant.hidden.HiddenScreenBridge
+import com.pocket.assistant.notifications.PocketNotificationListener
 import com.pocket.assistant.notifications.NotificationStore
 import com.pocket.assistant.notifications.PhoneNotification
 import com.pocket.assistant.notifications.ReplyResult
@@ -589,6 +590,31 @@ class CommandRunner(
     }
 
     private fun musicKey(keyCode: Int, text: String): String {
+        val active = PocketNotificationListener.activeMediaControllers()
+            ?.firstOrNull { controller ->
+                val state = controller.playbackState?.state
+                state == android.media.session.PlaybackState.STATE_PLAYING ||
+                    state == android.media.session.PlaybackState.STATE_BUFFERING
+            }
+        if (active != null) {
+            val actions = active.playbackState?.actions ?: 0L
+            val required = when (keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> android.media.session.PlaybackState.ACTION_PAUSE
+                KeyEvent.KEYCODE_MEDIA_PLAY -> android.media.session.PlaybackState.ACTION_PLAY
+                KeyEvent.KEYCODE_MEDIA_NEXT -> android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                else -> 0L
+            }
+            if (required != 0L && actions and required != 0L) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> active.transportControls.pause()
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> active.transportControls.play()
+                    KeyEvent.KEYCODE_MEDIA_NEXT -> active.transportControls.skipToNext()
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> active.transportControls.skipToPrevious()
+                }
+                return text
+            }
+        }
         val app = MusicLauncher.resolve(context, settings.musicApp)
         if (app.key == "this") {
             when (keyCode) {
