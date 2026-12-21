@@ -760,7 +760,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         val defaultApp = MusicLauncher.resolve(getApplication(), _settings.value.musicApp).label
         val prompt = buildString {
             appendLine("You pick one phone command for the user's sentence. The user may use any words.")
-            val recentContext = memory.recent(4).joinToString("\\n") { "User: ${it.user}\\nAssistant: ${it.assistant}" }
+            val recentContext = memory.recent(4).joinToString("\n") { "User: ${it.user}\nAssistant: ${it.assistant}" }
             if (recentContext.isNotBlank()) {
                 appendLine("Recent conversation context, for resolving follow-ups only:")
                 appendLine(recentContext.takeLast(1800))
