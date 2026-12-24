@@ -47,6 +47,6 @@ object AppFinder {
             aliases.any {
                 it.length >= 3 && (app.label.lowercase().contains(it) || app.packageName.lowercase().contains(it))
             }
-        }
+        } ?: AppNameMatcher.uniqueMatch(wanted, apps.map { it.label })?.let { label -> apps.firstOrNull { it.label == label } }
     }
 }

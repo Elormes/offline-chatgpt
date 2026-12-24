@@ -8,12 +8,15 @@ android {
     namespace = "com.pocket.assistant"
     compileSdk = 36
 
+    val ciBuildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 23
+
     defaultConfig {
         applicationId = "com.pocket.assistant"
         minSdk = 24
         targetSdk = 36
-        versionCode = 22
-        versionName = "2.15.6"
+        // Every Actions build is a newer update; local builds retain the base version.
+        versionCode = ciBuildNumber.coerceAtLeast(23)
+        versionName = "3.0.0"
         // The phone is arm64. One ABI keeps the APK and the build small.
         // Build with -PallAbis to add x86_64 for an emulator test.
         ndk {
@@ -25,11 +28,26 @@ android {
         }
     }
 
+    val updateKeystore = System.getenv("JARVIS_KEYSTORE_PATH")
+    signingConfigs {
+        if (!updateKeystore.isNullOrBlank()) {
+            create("jarvisUpdate") {
+                storeFile = file(updateKeystore)
+                storePassword = System.getenv("JARVIS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("JARVIS_KEY_ALIAS")
+                keyPassword = System.getenv("JARVIS_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Signed with the debug key so the APK installs from the phone.
-            // This APK is not for the Play Store.
-            signingConfig = signingConfigs.getByName("debug")
+            // A repository secret keeps update signatures stable. Debug is only a fallback.
+            signingConfig = if (!updateKeystore.isNullOrBlank()) {
+                signingConfigs.getByName("jarvisUpdate")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

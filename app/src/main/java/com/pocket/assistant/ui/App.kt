@@ -77,18 +77,20 @@ import com.pocket.assistant.hidden.HiddenScreenBridge
 @Composable
 fun AssistantApp(
     vm: AssistantViewModel,
-    onStartSpeech: ((String) -> Unit) -> Unit
+    onStartSpeech: ((String) -> Unit) -> Unit,
+    onRequestDefaultAssistant: () -> Unit
 ) {
     val tab by vm.tab.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val modelState by vm.modelState.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val selectedTab = tab.coerceIn(0, 3)
+    val selectedTab = tab.coerceIn(0, 4)
     val screenTitle = when (selectedTab) {
         0 -> "Assistant"
         1 -> "Models"
         2 -> "Connected Apps"
+        4 -> "JARVIS Controls"
         else -> "Settings"
     }
 
@@ -99,7 +101,7 @@ fun AssistantApp(
             drawerContent = {
                 ModalDrawerSheet {
                     Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-                        Text("OFFLINE", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("JARVIS", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text("Your personal assistant", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(24.dp))
                         TextButton(
@@ -147,6 +149,7 @@ fun AssistantApp(
                             }
                         )
                         Spacer(modifier = Modifier.height(24.dp))
+                        NavigationDrawerItem(label = { Text("JARVIS Controls") }, selected = selectedTab == 4, onClick = { scope.launch { drawerState.close() }; vm.selectTab(4) })
                         Text("Private by design", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
                     }
                 }
@@ -192,6 +195,7 @@ fun AssistantApp(
                             0 -> AssistantTab(vm, modelState, onStartSpeech)
                             1 -> ModelTab(vm, modelState)
                             2 -> ConnectedAppsTab(vm)
+                            4 -> JarvisControls(vm, onRequestDefaultAssistant)
                             else -> SettingsTab(vm)
                         }
                     }
@@ -210,6 +214,9 @@ private fun AssistantTab(
     var input by remember { mutableStateOf("") }
     val messages by vm.chatMessages.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val speaking by vm.speaking.collectAsStateWithLifecycle()
+    val listening by vm.listening.collectAsStateWithLifecycle()
+    val liveAnswer by vm.answer.collectAsStateWithLifecycle()
     val session by vm.conversationSession.collectAsStateWithLifecycle()
     val draft by vm.conversationDraft.collectAsStateWithLifecycle()
     val reviewItem by vm.conversationReviewItem.collectAsStateWithLifecycle()
@@ -220,7 +227,9 @@ private fun AssistantTab(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        JarvisHeader(vm, busy, speaking, listening)
+        ActionApprovals(vm)
+        if (session.active || draft != null || reviewItem != null) Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
             Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Conversation mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(
@@ -268,7 +277,7 @@ private fun AssistantTab(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(horizontal = 18.dp)
                 ) {
-                    Text("What can I help with?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Text("At your service.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     Text("Ask anything, or tell me what you want your phone to do.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(onClick = { input = "Tell me something interesting about space." }) { Text("Explore an idea") }
@@ -310,7 +319,7 @@ private fun AssistantTab(
                             shape = RoundedCornerShape(18.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
-                            Text("Thinking", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                            Text(liveAnswer.ifBlank { "Thinking locally…" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
                         }
                     }
                 }
@@ -345,7 +354,7 @@ private fun AssistantTab(
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Message your assistant") },
+                    placeholder = { Text("Ask JARVIS or give a command") },
                     maxLines = 5,
                     shape = RoundedCornerShape(20.dp),
                     singleLine = false
