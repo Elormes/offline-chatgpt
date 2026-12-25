@@ -70,7 +70,7 @@ data class ConversationReviewItem(
     val incomingText: String
 )
 
-class AssistantViewModel(app: Application) : AndroidViewModel(app) {
+class AssistantViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private val notes = NoteStore(app)
     private val runner = CommandRunner(app, notes)
