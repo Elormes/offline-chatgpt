@@ -3,7 +3,7 @@ package com.pocket.assistant.core
 /** Conservative character budget for local models with no exposed tokenizer. */
 internal object PromptBudget {
     const val MAX_TOTAL_CHARS = 7_400
-    const val MAX_SYSTEM_CHARS = 2_200
+    const val MAX_SYSTEM_CHARS = 2_600
     private const val MARKER = "\n[Earlier context shortened to fit the model context window]\n"
 
     data class BoundedPrompt(val prompt: String, val system: String)

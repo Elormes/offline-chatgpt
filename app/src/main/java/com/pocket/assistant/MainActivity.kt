@@ -1,11 +1,15 @@
 package com.pocket.assistant
 
 import android.Manifest
+import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.RecognitionListener
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,20 +23,14 @@ class MainActivity : ComponentActivity() {
 
     private val vm: AssistantViewModel by viewModels()
 
-    private var onSpeech: ((String) -> Unit)? = null
-
-    private val speechLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val text = result.data
-            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull()
-            .orEmpty()
-        if (text.isNotBlank()) onSpeech?.invoke(text)
-    }
+    private var recognizer: SpeechRecognizer? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
+
+    private val assistantRoleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
     ) { }
 
     override fun onResume() {
@@ -46,7 +44,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             AssistantApp(
                 vm = vm,
-                onStartSpeech = { callback -> startSpeech(callback) }
+                onStartSpeech = { callback -> startSpeech(callback) },
+                onRequestDefaultAssistant = ::requestDefaultAssistant
             )
         }
     }
@@ -72,16 +71,47 @@ class MainActivity : ComponentActivity() {
             permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
             return
         }
-        onSpeech = onResult
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            Toast.makeText(this,"No on-device speech recognizer. Install offline speech support or type instead; nothing is sent online.",Toast.LENGTH_LONG).show(); return
         }
-        try {
-            speechLauncher.launch(intent)
-        } catch (e: Exception) {
-            Toast.makeText(this, "No speech app found on this phone.", Toast.LENGTH_SHORT).show()
+        vm.cueListening()
+        recognizer?.destroy()
+        recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) { vm.listening.value = true }
+                override fun onBeginningOfSpeech() { }
+                override fun onRmsChanged(value: Float) { }
+                override fun onBufferReceived(buffer: ByteArray?) { }
+                override fun onEndOfSpeech() { vm.listening.value = false }
+                override fun onError(error: Int) { vm.listening.value = false; Toast.makeText(this@MainActivity,"Offline speech unavailable ($error). Try typing.",Toast.LENGTH_SHORT).show() }
+                override fun onResults(results: Bundle?) { vm.listening.value = false; results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { onResult(it) } }
+                override fun onPartialResults(results: Bundle?) { }
+                override fun onEvent(type: Int, params: Bundle?) { }
+            })
+            startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
+            })
         }
     }
+    private fun requestDefaultAssistant() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roles = getSystemService(RoleManager::class.java)
+            if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                if (roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+                    Toast.makeText(this, "JARVIS is already your default assistant.", Toast.LENGTH_SHORT).show()
+                } else {
+                    assistantRoleLauncher.launch(roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
+                }
+                return
+            }
+        }
+        runCatching {
+            startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        }.onFailure {
+            Toast.makeText(this, "Open Android default app settings to choose JARVIS.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onDestroy() { vm.listening.value = false; recognizer?.destroy(); super.onDestroy() }
 }

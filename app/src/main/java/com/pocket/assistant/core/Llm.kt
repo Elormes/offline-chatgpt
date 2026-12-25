@@ -325,6 +325,37 @@ class Llm(private val context: Context) {
         }.getOrNull()
     }
 
+    suspend fun answerStream(prompt: String, system: String, temperature: Double = 0.7, onText: suspend (String) -> Unit): String =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                var emitted = false
+                suspend fun stream(e: Engine): String {
+                    val bounded = PromptBudget.fit(prompt, system)
+                    val conversation = e.createConversation(ConversationConfig(
+                        systemInstruction = Contents.of(bounded.system),
+                        samplerConfig = SamplerConfig(topK = 10, topP = 0.95, temperature = temperature)))
+                    val text = StringBuilder()
+                    try {
+                        conversation.sendMessageAsync(bounded.prompt).collect { chunk ->
+                            text.append(chunk.toString()); emitted = true; onText(text.toString())
+                        }
+                        return text.toString().trim()
+                    } finally { runCatching { conversation.close() } }
+                }
+                try { stream(engine ?: error("The model is not loaded.")) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (emitted || backendName != "GPU") throw e
+                    val option = loadedOption ?: throw e
+                    closeEngine()
+                    val (cpu, backend) = start(option, false)
+                    engine = cpu; backendName = backend; loadedOption = option
+                    _state.value = ModelState.Ready(option.id, backend)
+                    stream(cpu)
+                }
+            }
+        }
+
     /** One question, one answer. Blocks until the answer is complete. */
     suspend fun answer(prompt: String, system: String, temperature: Double = 0.7): String =
         withContext(Dispatchers.IO) {

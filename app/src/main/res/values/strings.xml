@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Pocket Assistant</string>
+<string name="accessibility_description">Optional JARVIS screen backup: reads visible screen text and sends only approved messages to verified recipients. Never bypasses protected screens. Disable anytime in Android Settings.</string>
 </resources>

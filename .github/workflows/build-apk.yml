@@ -67,8 +67,29 @@ jobs:
             "platforms;android-36" \
             "build-tools;36.0.0"
 
+      - name: Restore the update signing key
+        env:
+          JARVIS_KEYSTORE_BASE64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
+          JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
+          JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
+        run: |
+          if [ -n "$JARVIS_KEYSTORE_BASE64" ]; then
+            echo "$JARVIS_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/jarvis-update.keystore"
+            echo "JARVIS_KEYSTORE_PATH=$RUNNER_TEMP/jarvis-update.keystore" >> "$GITHUB_ENV"
+            echo "JARVIS_KEYSTORE_PASSWORD=$JARVIS_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "JARVIS_KEY_ALIAS=jarvis" >> "$GITHUB_ENV"
+            echo "JARVIS_KEY_PASSWORD=$JARVIS_KEY_PASSWORD" >> "$GITHUB_ENV"
+          fi
+
       - name: Run the tests and build the APK
         run: gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Save tested APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
 
       - name: Name the APK
         run: |
